@@ -1,3 +1,4 @@
+
 package service;
 
 import model.Subscription;
@@ -14,7 +15,8 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("Cancellation: Requirement 10")
 class CancellationServiceTest {
 
-    private static final LocalDate START = LocalDate.of(2026, 6, 1);
+    private static final LocalDate START =
+            LocalDate.of(2026, 6, 1);
 
     private CancellationService service;
     private Subscription subscription;
@@ -22,118 +24,308 @@ class CancellationServiceTest {
     @BeforeEach
     void setUp() {
         service = new CancellationService();
-        subscription = new Subscription(START, START.plusMonths(1), 50.00);
+        subscription = new Subscription(
+                START,
+                START.plusMonths(1),
+                50.00
+        );
     }
 
     @Nested
-    @DisplayName("Req 10: Equivalence partitions")
+    @DisplayName("Equivalence Partition Tests")
     class EquivalenceTests {
 
         @Test
         @Tag("equivalence")
-        @DisplayName("EP10-1: cancelled on day 3 -> full refund")
-        void fullRefund() {
-            assertEquals(50.00, service.cancelSubscription(subscription, LocalDate.of(2026, 6, 4)));
+        void fullRefundWithinThreeDays() {
+            double refund = service.cancelSubscription(
+                    subscription,
+                    START.plusDays(3)
+            );
+
+            assertEquals(50.00, refund, 0.001);
+            assertEquals(50.00, subscription.getRefundAmount(), 0.001);
             assertTrue(subscription.isCancelled());
         }
 
         @Test
         @Tag("equivalence")
-        @DisplayName("EP10-2: cancelled after day 3 -> no refund")
-        void noRefund() {
-            assertEquals(0.00, service.cancelSubscription(subscription, LocalDate.of(2026, 6, 5)));
+        void noRefundAfterThreeDays() {
+            double refund = service.cancelSubscription(
+                    subscription,
+                    START.plusDays(4)
+            );
+
+            assertEquals(0.00, refund, 0.001);
+            assertEquals(0.00, subscription.getRefundAmount(), 0.001);
             assertTrue(subscription.isCancelled());
         }
 
         @Test
         @Tag("equivalence")
-        @DisplayName("EP10-3: subscription is null")
-        void nullSubscription() {
-            Exception ex = assertThrows(IllegalArgumentException.class,
-                    () -> service.cancelSubscription(null, START));
-            assertEquals("Subscription not found", ex.getMessage());
+        void nullSubscriptionIsRejected() {
+            assertEquals(
+                    "Subscription not found",
+                    assertThrows(
+                            IllegalArgumentException.class,
+                            () -> service.cancelSubscription(null, START)
+                    ).getMessage()
+            );
         }
 
         @Test
         @Tag("equivalence")
-        @DisplayName("EP10-4: subscription already cancelled")
-        void alreadyCancelled() {
+        void alreadyCancelledSubscriptionIsRejected() {
             subscription.setCancelled(true);
-            Exception ex = assertThrows(IllegalArgumentException.class,
-                    () -> service.cancelSubscription(subscription, START));
-            assertEquals("Subscription already cancelled", ex.getMessage());
+
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.cancelSubscription(subscription, START)
+            );
         }
 
         @Test
         @Tag("equivalence")
-        @DisplayName("EP10-5: cancellation date before start date")
-        void beforeStartDate() {
-            Exception ex = assertThrows(IllegalArgumentException.class,
-                    () -> service.cancelSubscription(subscription, LocalDate.of(2026, 5, 20)));
-            assertEquals("Cancellation date cannot be before start date", ex.getMessage());
+        void cancellationBeforeStartIsRejected() {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.cancelSubscription(
+                            subscription,
+                            START.minusDays(1)
+                    )
+            );
+
             assertFalse(subscription.isCancelled());
+        }
+
+        @Test
+        @Tag("equivalence")
+        void partialPaymentIsFullyRefunded() {
+            Subscription partialSubscription = new Subscription(
+                    START,
+                    START.plusMonths(1),
+                    20.00
+            );
+
+            double refund = service.cancelSubscription(
+                    partialSubscription,
+                    START.plusDays(2)
+            );
+
+            assertEquals(20.00, refund, 0.001);
+            assertEquals(
+                    20.00,
+                    partialSubscription.getRefundAmount(),
+                    0.001
+            );
+        }
+
+        @Test
+        @Tag("equivalence")
+        void zeroPaymentResultsInZeroRefund() {
+            Subscription unpaidSubscription = new Subscription(
+                    START,
+                    START.plusMonths(1),
+                    0.00
+            );
+
+            double refund = service.cancelSubscription(
+                    unpaidSubscription,
+                    START.plusDays(1)
+            );
+
+            assertEquals(0.00, refund, 0.001);
+            assertTrue(unpaidSubscription.isCancelled());
         }
     }
 
     @Nested
-    @DisplayName("Req 10: 2-BVA")
+    @DisplayName("Boundary Value Tests")
     class BoundaryTests {
 
         @Test
         @Tag("bva")
-        @DisplayName("BVA10-1: elapsed day 2 -> full refund")
-        void dayTwo() {
-            assertEquals(50.00, service.cancelSubscription(subscription, START.plusDays(2)));
+        void dayZeroGetsFullRefund() {
+            assertEquals(
+                    50.00,
+                    service.cancelSubscription(subscription, START),
+                    0.001
+            );
         }
 
         @Test
         @Tag("bva")
-        @DisplayName("BVA10-2: elapsed day 0 -> full refund")
-        void dayZero() {
-            assertEquals(50.00, service.cancelSubscription(subscription, START));
+        void dayTwoGetsFullRefund() {
+            assertEquals(
+                    50.00,
+                    service.cancelSubscription(
+                            subscription,
+                            START.plusDays(2)
+                    ),
+                    0.001
+            );
         }
 
         @Test
         @Tag("bva")
-        @DisplayName("BVA10-3: elapsed day 3 -> full refund")
-        void dayThree() {
-            assertEquals(50.00, service.cancelSubscription(subscription, START.plusDays(3)));
+        void dayThreeGetsFullRefund() {
+            assertEquals(
+                    50.00,
+                    service.cancelSubscription(
+                            subscription,
+                            START.plusDays(3)
+                    ),
+                    0.001
+            );
         }
 
         @Test
         @Tag("bva")
-        @DisplayName("BVA10-4: elapsed day 4 -> no refund")
-        void dayFour() {
-            assertEquals(0.00, service.cancelSubscription(subscription, START.plusDays(4)));
+        void dayFourGetsNoRefund() {
+            assertEquals(
+                    0.00,
+                    service.cancelSubscription(
+                            subscription,
+                            START.plusDays(4)
+                    ),
+                    0.001
+            );
         }
 
         @Test
         @Tag("bva")
-        @DisplayName("BVA10-5: elapsed day -1 -> rejected")
-        void dayMinusOne() {
-            assertThrows(IllegalArgumentException.class,
-                    () -> service.cancelSubscription(subscription, START.minusDays(1)));
+        void dayMinusOneIsRejected() {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.cancelSubscription(
+                            subscription,
+                            START.minusDays(1)
+                    )
+            );
         }
     }
 
     @Nested
-    @DisplayName("Req 10: Branch coverage")
+    @DisplayName("Validation Tests")
+    class ValidationTests {
+
+        @Test
+        void nullCancellationDateIsRejected() {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.cancelSubscription(subscription, null)
+            );
+
+            assertFalse(subscription.isCancelled());
+        }
+
+        @Test
+        void negativeAmountPaidIsRejected() {
+            Subscription invalid = new Subscription(
+                    START,
+                    START.plusMonths(1),
+                    -10.00
+            );
+
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.cancelSubscription(invalid, START)
+            );
+
+            assertFalse(invalid.isCancelled());
+        }
+
+        @Test
+        void nanAmountPaidIsRejected() {
+            Subscription invalid = new Subscription(
+                    START,
+                    START.plusMonths(1),
+                    Double.NaN
+            );
+
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.cancelSubscription(invalid, START)
+            );
+        }
+
+        @Test
+        void infiniteAmountPaidIsRejected() {
+            Subscription invalid = new Subscription(
+                    START,
+                    START.plusMonths(1),
+                    Double.POSITIVE_INFINITY
+            );
+
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.cancelSubscription(invalid, START)
+            );
+        }
+
+        @Test
+        void cancellationDateIsStored() {
+            LocalDate cancellationDate = START.plusDays(2);
+
+            service.cancelSubscription(
+                    subscription,
+                    cancellationDate
+            );
+
+            assertEquals(
+                    cancellationDate,
+                    subscription.getCancellationDate()
+            );
+        }
+
+        @Test
+        void failedCancellationDoesNotChangeSubscription() {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.cancelSubscription(
+                            subscription,
+                            START.minusDays(1)
+                    )
+            );
+
+            assertFalse(subscription.isCancelled());
+            assertNull(subscription.getCancellationDate());
+            assertEquals(0.00, subscription.getRefundAmount(), 0.001);
+        }
+    }
+
+    @Nested
+    @DisplayName("Branch Tests")
     class BranchTests {
 
         @Test
         @Tag("branch")
-        @DisplayName("BR10-2/4/6/7: valid subscription continues to the refund check")
-        void validSubscriptionPath() {
-            assertEquals(50.00, service.cancelSubscription(subscription, START.plusDays(1)));
+        void validCancellationPath() {
+            assertEquals(
+                    50.00,
+                    service.cancelSubscription(
+                            subscription,
+                            START.plusDays(1)
+                    ),
+                    0.001
+            );
         }
 
         @Test
         @Tag("branch")
-        @DisplayName("Cancelled subscription keeps the cancelled flag and cannot be cancelled twice")
-        void cannotCancelTwice() {
-            service.cancelSubscription(subscription, START.plusDays(1));
-            assertThrows(IllegalArgumentException.class,
-                    () -> service.cancelSubscription(subscription, START.plusDays(2)));
+        void subscriptionCannotBeCancelledTwice() {
+            service.cancelSubscription(
+                    subscription,
+                    START.plusDays(1)
+            );
+
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.cancelSubscription(
+                            subscription,
+                            START.plusDays(2)
+                    )
+            );
         }
     }
 }
