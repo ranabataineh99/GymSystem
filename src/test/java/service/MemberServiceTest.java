@@ -221,7 +221,7 @@ class MemberServiceTest {
 
     // ============ Registration with email and phone (Req 1, 2, 3 together) ============
     @Nested
-    @DisplayName("Registration with email and phone")
+    @DisplayName("Registration: phone required, email optional")
     class FullRegistrationTests {
 
         @Test
@@ -235,20 +235,31 @@ class MemberServiceTest {
 
         @Test
         @Tag("equivalence")
-        @DisplayName("Email and phone are optional (null)")
-        void withoutEmailAndPhone() {
+        @DisplayName("Email is optional (null), phone is given")
+        void withoutEmail() {
             assertEquals("Registration successful",
-                    service.registerMember("Sara Ali", 30, null, null));
+                    service.registerMember("Sara Ali", 30, null, "0791234567"));
             assertEquals(1, repository.members.size());
         }
 
         @Test
         @Tag("equivalence")
-        @DisplayName("Empty email and phone are treated as missing")
-        void emptyEmailAndPhone() {
+        @DisplayName("Empty email is treated as missing")
+        void emptyEmail() {
             assertEquals("Registration successful",
-                    service.registerMember("Sara Ali", 30, "", ""));
+                    service.registerMember("Sara Ali", 30, "", "0791234567"));
             assertEquals(1, repository.members.size());
+        }
+
+        @ParameterizedTest(name = "Phone missing [{0}]")
+        @NullSource
+        @ValueSource(strings = {"", "   "})
+        @Tag("equivalence")
+        void missingPhone(String phone) {
+            Exception ex = assertThrows(IllegalArgumentException.class,
+                    () -> service.registerMember("Sara Ali", 30, "sara@gym.com", phone));
+            assertEquals("Phone is required", ex.getMessage());
+            assertEquals(0, repository.members.size());
         }
 
         @Test

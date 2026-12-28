@@ -21,20 +21,18 @@ public class MemberService {
         return "Registration successful";
     }
 
-    // Requirements 1, 2, 3 together: email and phone are optional
+    // Requirements 1, 2, 3 together: phone is required, email is optional
     public String registerMember(String name, int age, String email, String phone) {
         validateNameAndAge(name, age);
+        if (phone == null || phone.trim().isEmpty()) {
+            throw new IllegalArgumentException("Phone is required");
+        }
+        validatePhone(phone);
         boolean hasEmail = email != null && !email.isEmpty();
-        boolean hasPhone = phone != null && !phone.isEmpty();
         if (hasEmail) {
             validateEmail(email);
         }
-        if (hasPhone) {
-            validatePhone(phone);
-        }
-        repository.save(new Member(name, age,
-                hasEmail ? email : null,
-                hasPhone ? phone : null));
+        repository.save(new Member(name, age, hasEmail ? email : null, phone));
         return "Registration successful";
     }
 
