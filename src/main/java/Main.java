@@ -11,12 +11,14 @@ import java.sql.*;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import repository.MemberRepositoryImpl;
 
 public class Main {
     @SuppressWarnings("unchecked")
     public static void main(String[] args) {
         Database.init();
 
+        MemberService memberService = new MemberService(new MemberRepositoryImpl());
         MemberUpdateService memberUpdateService = new MemberUpdateService();
         MemberDeletionService memberDeletionService = new MemberDeletionService();
         MemberSearchService memberSearchService = new MemberSearchService();
@@ -79,21 +81,8 @@ public class Main {
             String phone = Objects.toString(body.get("phone"), "").trim();
 
             try {
-                if (name.isEmpty()) throw new IllegalArgumentException("Name is required");
-                if (age < 16 || age > 70) throw new IllegalArgumentException("Age must be between 16 and 70");
-                if (!email.isEmpty() && !email.contains("@")) throw new IllegalArgumentException("Email must contain @");
-                if (!phone.isEmpty() && !phone.matches("\\d{10}")) throw new IllegalArgumentException("Phone must be exactly 10 digits");
-
-                try (Connection c = Database.connect();
-                     PreparedStatement ps = c.prepareStatement(
-                             "INSERT INTO members(name, age, email, phone) VALUES (?, ?, ?, ?)")) {
-                    ps.setString(1, name);
-                    ps.setInt(2, age);
-                    ps.setString(3, email.isEmpty() ? null : email);
-                    ps.setString(4, phone.isEmpty() ? null : phone);
-                    ps.executeUpdate();
-                }
-                ctx.json(Map.of("ok", true, "message", "Registration successful"));
+                String message = memberService.registerMember(name, age, email, phone);
+                ctx.json(Map.of("ok", true, "message", message));
             } catch (Exception e) {
                 ctx.status(400).json(Map.of("ok", false, "message", e.getMessage()));
             }

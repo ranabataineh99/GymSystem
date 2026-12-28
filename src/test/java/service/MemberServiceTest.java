@@ -7,20 +7,20 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import repository.MemberRepository;
 
 import java.util.ArrayList;
 import java.util.List;
-import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@DisplayName("Members: Requirements 1 and 2")
+@DisplayName("Members: Requirements 1, 2 and 3")
 class MemberServiceTest {
 
-    // نسخة وهمية من الداتابيس: بتخزن بقائمة بدل داتابيس حقيقية
+    // Fake repository: stores data in lists instead of a real database
     static class FakeMemberRepository implements MemberRepository {
         List<Member> members = new ArrayList<>();
         List<String> emails = new ArrayList<>();
@@ -113,7 +113,7 @@ class MemberServiceTest {
             assertEquals("Email is valid", service.validateEmail("sara@gym.com"));
         }
 
-        @ParameterizedTest(name = "EP2-3: email without @ [{0}]")
+        @ParameterizedTest(name = "EP2-4: email without @ [{0}]")
         @NullSource
         @ValueSource(strings = {"", "saragym.com"})
         @Tag("equivalence")
@@ -125,14 +125,49 @@ class MemberServiceTest {
 
         @Test
         @Tag("equivalence")
-        @DisplayName("EP4: duplicate email")
+        @DisplayName("EP5: duplicate email")
         void duplicateEmail() {
             repository.emails.add("sara@gym.com");
             Exception ex = assertThrows(IllegalArgumentException.class,
                     () -> service.validateEmail("sara@gym.com"));
             assertEquals("Email already exists", ex.getMessage());
         }
+
+        @Test
+        @Tag("equivalence")
+        @DisplayName("EP6: domain without a dot")
+        void domainWithoutDot() {
+            Exception ex = assertThrows(IllegalArgumentException.class,
+                    () -> service.validateEmail("sara@gym"));
+            assertEquals("Email format is invalid", ex.getMessage());
+        }
+
+        @ParameterizedTest(name = "BVA: email [{0}] -> invalid format")
+        @ValueSource(strings = {"@", "@gym.com", "sara@", "sara@@gym.com", "sara @gym.com"})
+        @Tag("bva")
+        void invalidFormat(String email) {
+            Exception ex = assertThrows(IllegalArgumentException.class,
+                    () -> service.validateEmail(email));
+            assertEquals("Email format is invalid", ex.getMessage());
+        }
+
+        @Test
+        @Tag("bva")
+        @DisplayName("BVA: smallest valid email a@b.c")
+        void smallestValidEmail() {
+            assertEquals("Email is valid", service.validateEmail("a@b.c"));
+        }
+
+        @Test
+        @Tag("bva")
+        @DisplayName("BVA: single character without @ is rejected")
+        void singleCharNoAt() {
+            Exception ex = assertThrows(IllegalArgumentException.class,
+                    () -> service.validateEmail("a"));
+            assertEquals("Email must contain @", ex.getMessage());
+        }
     }
+
     // ===================== Requirement 3 =====================
     @Nested
     @DisplayName("Req 3: Phone validation")
@@ -145,7 +180,7 @@ class MemberServiceTest {
             assertEquals("Phone is valid", service.validatePhone("0791234567"));
         }
 
-        @ParameterizedTest(name = "EP2-3: wrong length [{0}]")
+        @ParameterizedTest(name = "EP2-5: wrong length [{0}]")
         @NullSource
         @ValueSource(strings = {"", "12345", "12345678901"})
         @Tag("equivalence")
@@ -157,14 +192,14 @@ class MemberServiceTest {
 
         @Test
         @Tag("equivalence")
-        @DisplayName("EP4: 10 characters but contains a letter")
+        @DisplayName("EP6: 10 characters but contains a letter")
         void containsLetter() {
             Exception ex = assertThrows(IllegalArgumentException.class,
                     () -> service.validatePhone("07912345a7"));
             assertEquals("Phone must contain digits only", ex.getMessage());
         }
 
-        @ParameterizedTest(name = "BVA: length {0} -> {1}")
+        @ParameterizedTest(name = "BVA: phone {0} -> {1}")
         @CsvSource({
                 "123456789, Phone must be exactly 10 digits",
                 "12345678901, Phone must be exactly 10 digits"
@@ -181,6 +216,79 @@ class MemberServiceTest {
         @DisplayName("BVA: exactly 10 digits is valid")
         void exactBoundaryValid() {
             assertEquals("Phone is valid", service.validatePhone("1234567890"));
+        }
+    }
+
+    // ============ Registration with email and phone (Req 1, 2, 3 together) ============
+    @Nested
+    @DisplayName("Registration with email and phone")
+    class FullRegistrationTests {
+
+        @Test
+        @Tag("equivalence")
+        @DisplayName("Valid name, age, email and phone")
+        void validWithEmailAndPhone() {
+            assertEquals("Registration successful",
+                    service.registerMember("Sara Ali", 30, "sara@gym.com", "0791234567"));
+            assertEquals(1, repository.members.size());
+        }
+
+        @Test
+        @Tag("equivalence")
+        @DisplayName("Email and phone are optional (null)")
+        void withoutEmailAndPhone() {
+            assertEquals("Registration successful",
+                    service.registerMember("Sara Ali", 30, null, null));
+            assertEquals(1, repository.members.size());
+        }
+
+        @Test
+        @Tag("equivalence")
+        @DisplayName("Empty email and phone are treated as missing")
+        void emptyEmailAndPhone() {
+            assertEquals("Registration successful",
+                    service.registerMember("Sara Ali", 30, "", ""));
+            assertEquals(1, repository.members.size());
+        }
+
+        @Test
+        @Tag("equivalence")
+        @DisplayName("Invalid name is rejected")
+        void invalidName() {
+            Exception ex = assertThrows(IllegalArgumentException.class,
+                    () -> service.registerMember("", 30, "sara@gym.com", "0791234567"));
+            assertEquals("Name is required", ex.getMessage());
+        }
+
+        @Test
+        @Tag("equivalence")
+        @DisplayName("Email without @ is rejected")
+        void invalidEmail() {
+            Exception ex = assertThrows(IllegalArgumentException.class,
+                    () -> service.registerMember("Sara Ali", 30, "saragym.com", "0791234567"));
+            assertEquals("Email must contain @", ex.getMessage());
+            assertEquals(0, repository.members.size());
+        }
+
+        @Test
+        @Tag("equivalence")
+        @DisplayName("Duplicate email is rejected")
+        void duplicateEmail() {
+            repository.emails.add("sara@gym.com");
+            Exception ex = assertThrows(IllegalArgumentException.class,
+                    () -> service.registerMember("Sara Ali", 30, "sara@gym.com", "0791234567"));
+            assertEquals("Email already exists", ex.getMessage());
+            assertEquals(0, repository.members.size());
+        }
+
+        @Test
+        @Tag("equivalence")
+        @DisplayName("Invalid phone is rejected")
+        void invalidPhone() {
+            Exception ex = assertThrows(IllegalArgumentException.class,
+                    () -> service.registerMember("Sara Ali", 30, "sara@gym.com", "123"));
+            assertEquals("Phone must be exactly 10 digits", ex.getMessage());
+            assertEquals(0, repository.members.size());
         }
     }
 }
