@@ -1,3 +1,4 @@
+
 package service;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -26,19 +27,26 @@ class DiscountServiceTest {
     @DisplayName("Req 12: Long-term discount")
     class LongTermTests {
 
-        @ParameterizedTest(name = "duration {0} -> {1}% -> final price {2}")
-        @CsvSource({"12, 10, 90.00", "3, 0, 100.00"})
+        @ParameterizedTest
+        @CsvSource({
+                "3, 0, 100.00",
+                "5, 0, 100.00",
+                "6, 10, 90.00",
+                "7, 10, 90.00",
+                "12, 10, 90.00"
+        })
         @Tag("equivalence")
-        void equivalence(int months, int percent, double price) {
+        void longTermDiscount(int months, int percent, double price) {
             assertEquals(percent, service.longTermDiscountPercent(months));
-            assertEquals(price, service.finalPrice(BASE, percent));
+            assertEquals(price, service.finalPrice(BASE, percent), 0.001);
         }
 
-        @ParameterizedTest(name = "BVA12: duration {0} -> {1}%")
-        @CsvSource({"5, 0", "6, 10", "7, 10"})
-        @Tag("bva")
-        void boundary(int months, int percent) {
-            assertEquals(percent, service.longTermDiscountPercent(months));
+        @Test
+        void negativeDurationIsRejected() {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.longTermDiscountPercent(-1)
+            );
         }
     }
 
@@ -46,19 +54,60 @@ class DiscountServiceTest {
     @DisplayName("Req 13: Student discount")
     class StudentTests {
 
-        @ParameterizedTest(name = "age {0} -> {1}% -> final price {2}")
-        @CsvSource({"20, 20, 80.00", "30, 0, 100.00"})
+        @ParameterizedTest
+        @CsvSource({
+                "UNIVERSITY, VERIFIED, 20",
+                "TAWJIHI, VERIFIED, 20",
+                "UNIVERSITY, PENDING, 0",
+                "TAWJIHI, PENDING, 0",
+                "UNIVERSITY, REJECTED, 0",
+                "TAWJIHI, REJECTED, 0",
+                "NONE, VERIFIED, 0",
+                "NONE, PENDING, 0",
+                "NONE, REJECTED, 0"
+        })
         @Tag("equivalence")
-        void equivalence(int age, int percent, double price) {
-            assertEquals(percent, service.studentDiscountPercent(age));
-            assertEquals(price, service.finalPrice(BASE, percent));
+        void studentEligibility(
+                DiscountService.StudentType type,
+                DiscountService.VerificationStatus status,
+                int expected
+        ) {
+            assertEquals(
+                    expected,
+                    service.studentDiscountPercent(type, status)
+            );
         }
 
-        @ParameterizedTest(name = "BVA13: age {0} -> {1}%")
-        @CsvSource({"24, 20", "25, 0", "26, 0"})
-        @Tag("bva")
-        void boundary(int age, int percent) {
-            assertEquals(percent, service.studentDiscountPercent(age));
+        @Test
+        @DisplayName("Null student type is rejected")
+        void nullStudentType() {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.studentDiscountPercent(
+                            null,
+                            DiscountService.VerificationStatus.VERIFIED
+                    )
+            );
+        }
+
+        @Test
+        @DisplayName("Null verification status is rejected")
+        void nullVerificationStatus() {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.studentDiscountPercent(
+                            DiscountService.StudentType.UNIVERSITY,
+                            null
+                    )
+            );
+        }
+
+        @Test
+        @DisplayName("Age alone does not grant a student discount")
+        void ageDoesNotGrantDiscount() {
+            assertEquals(0, service.studentDiscountPercent(20));
+            assertEquals(0, service.studentDiscountPercent(25));
+            assertEquals(0, service.studentDiscountPercent(30));
         }
     }
 
@@ -66,21 +115,113 @@ class DiscountServiceTest {
     @DisplayName("Req 14: Highest discount only")
     class HighestTests {
 
-        @ParameterizedTest(name = "duration {0}, age {1} -> {2}% -> final price {3}")
-        @CsvSource({"6, 24, 20, 80.00", "6, 25, 10, 90.00", "5, 24, 20, 80.00", "5, 25, 0, 100.00"})
-        @Tag("equivalence")
-        void equivalence(int months, int age, int percent, double price) {
-            int applied = service.highestDiscountPercent(months, age);
-            assertEquals(percent, applied);
-            assertEquals(price, service.finalPrice(BASE, applied));
+        @Test
+        void studentDiscountIsHigher() {
+            int applied = service.highestDiscountPercent(
+                    6,
+                    DiscountService.StudentType.UNIVERSITY,
+                    DiscountService.VerificationStatus.VERIFIED
+            );
+
+            assertEquals(20, applied);
+            assertEquals(80.00, service.finalPrice(BASE, applied), 0.001);
         }
 
         @Test
-        @Tag("bva")
-        @DisplayName("BVA14: both discounts are never added together")
+        void longTermDiscountOnly() {
+            int applied = service.highestDiscountPercent(
+                    6,
+                    DiscountService.StudentType.NONE,
+                    DiscountService.VerificationStatus.PENDING
+            );
+
+            assertEquals(10, applied);
+            assertEquals(90.00, service.finalPrice(BASE, applied), 0.001);
+        }
+
+        @Test
+        void noEligibleDiscount() {
+            int applied = service.highestDiscountPercent(
+                    3,
+                    DiscountService.StudentType.NONE,
+                    DiscountService.VerificationStatus.REJECTED
+            );
+
+            assertEquals(0, applied);
+            assertEquals(100.00, service.finalPrice(BASE, applied), 0.001);
+        }
+
+        @Test
+        @DisplayName("Both discounts are never added together")
         void notCombined() {
-            assertNotEquals(30, service.highestDiscountPercent(6, 24));
-            assertNotEquals(70.00, service.finalPrice(BASE, service.highestDiscountPercent(6, 24)));
+            int applied = service.highestDiscountPercent(
+                    6,
+                    DiscountService.StudentType.TAWJIHI,
+                    DiscountService.VerificationStatus.VERIFIED
+            );
+
+            assertEquals(20, applied);
+            assertNotEquals(30, applied);
+            assertEquals(80.00, service.finalPrice(BASE, applied), 0.001);
+        }
+    }
+
+    @Nested
+    @DisplayName("Final price validation")
+    class FinalPriceTests {
+
+        @Test
+        void calculatesDiscountedPrice() {
+            assertEquals(80.00, service.finalPrice(100, 20), 0.001);
+        }
+
+        @Test
+        void roundsToTwoDecimalPlaces() {
+            assertEquals(79.99, service.finalPrice(99.99, 20), 0.001);
+        }
+
+        @Test
+        void zeroDiscountKeepsOriginalPrice() {
+            assertEquals(49.99, service.finalPrice(49.99, 0), 0.001);
+        }
+
+        @Test
+        void oneHundredPercentDiscountReturnsZero() {
+            assertEquals(0.00, service.finalPrice(100, 100), 0.001);
+        }
+
+        @Test
+        void negativePriceIsRejected() {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.finalPrice(-10, 20)
+            );
+        }
+
+        @Test
+        void invalidDiscountIsRejected() {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.finalPrice(100, 101)
+            );
+
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.finalPrice(100, -1)
+            );
+        }
+
+        @Test
+        void nonFinitePriceIsRejected() {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.finalPrice(Double.NaN, 10)
+            );
+
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.finalPrice(Double.POSITIVE_INFINITY, 10)
+            );
         }
     }
 }
