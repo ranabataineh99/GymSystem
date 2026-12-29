@@ -10,8 +10,8 @@ import service.*;
 import java.sql.*;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
-import java.util.*;
 import repository.MemberRepositoryImpl;
+import java.util.*;
 
 public class Main {
     @SuppressWarnings("unchecked")
@@ -50,13 +50,13 @@ public class Main {
                     String name = rs.getString("name");
                     int age = rs.getInt("age");
                     allMembers.add(new Member(name, age));
-                    list.add(Map.of(
-                            "id", rs.getInt("id"),
-                            "name", name,
-                            "age", age,
-                            "email", Objects.toString(rs.getString("email"), ""),
-                            "phone", Objects.toString(rs.getString("phone"), "")
-                    ));
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("id", rs.getInt("id"));
+                    row.put("name", name);
+                    row.put("age", age);
+                    row.put("email", Objects.toString(rs.getString("email"), ""));
+                    row.put("phone", Objects.toString(rs.getString("phone"), ""));
+                    list.add(row);
                 }
             }
             if (q != null && !q.isEmpty()) {
@@ -73,10 +73,136 @@ public class Main {
             ctx.json(list);
         });
 
+        app.get("/api/members/{id}/details", ctx -> {
+            int id = parseIntSafe(ctx.pathParam("id"), 0);
+            LocalDate today = LocalDate.now();
+            try (Connection c = Database.connect()) {
+                Map<String, Object> memberInfo = null;
+                try (PreparedStatement ps = c.prepareStatement("SELECT * FROM members WHERE id=?")) {
+                    ps.setInt(1, id);
+                    ResultSet rs = ps.executeQuery();
+                    if (rs.next()) {
+                        memberInfo = Map.of(
+                                "id", rs.getInt("id"),
+                                "name", rs.getString("name"),
+                                "age", rs.getInt("age"),
+                                "email", Objects.toString(rs.getString("email"), ""),
+                                "phone", Objects.toString(rs.getString("phone"), "")
+                        );
+                    }
+                }
+                if (memberInfo == null) {
+                    ctx.status(404).json(Map.of("ok", false, "message", "Member not found"));
+                    return;
+                }
+
+                // Subscriptions
+                List<Map<String, Object>> subs = new ArrayList<>();
+                try (PreparedStatement ps = c.prepareStatement("""
+                    SELECT s.*, p.name AS plan_name, p.price AS plan_price
+                    FROM subscriptions s JOIN plans p ON s.plan_id = p.id
+                    WHERE s.member_id=? ORDER BY s.id DESC
+                """)) {
+                    ps.setInt(1, id);
+                    ResultSet rs = ps.executeQuery();
+                    while (rs.next()) {
+                        subs.add(buildSubRow(rs, today, notificationService));
+                    }
+                }
+
+                // Payments
+                List<Map<String, Object>> payments = new ArrayList<>();
+                double totalPaid = 0.0;
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT * FROM payments WHERE member_id=? ORDER BY id DESC")) {
+                    ps.setInt(1, id);
+                    ResultSet rs = ps.executeQuery();
+                    while (rs.next()) {
+                        double amt = rs.getDouble("amount");
+                        totalPaid += amt;
+                        Map<String, Object> p = new LinkedHashMap<>();
+                        p.put("id", rs.getInt("id"));
+                        p.put("subscriptionId", rs.getObject("subscription_id"));
+                        p.put("amount", amt);
+                        p.put("date", rs.getString("date"));
+                        p.put("note", Objects.toString(rs.getString("note"), ""));
+                        payments.add(p);
+                    }
+                }
+
+                // Attendance
+                List<String> attendance = new ArrayList<>();
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT check_in_date FROM attendance WHERE member_id=? ORDER BY check_in_date DESC")) {
+                    ps.setInt(1, id);
+                    ResultSet rs = ps.executeQuery();
+                    while (rs.next()) attendance.add(rs.getString("check_in_date"));
+                }
+
+                // Late Fees
+                List<Map<String, Object>> lateFees = new ArrayList<>();
+                double unpaidFees = 0.0;
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT * FROM late_fees WHERE member_id=? ORDER BY id DESC")) {
+                    ps.setInt(1, id);
+                    ResultSet rs = ps.executeQuery();
+                    while (rs.next()) {
+                        boolean paid = rs.getInt("paid") == 1;
+                        double amt = rs.getDouble("amount");
+                        if (!paid) unpaidFees += amt;
+                        Map<String, Object> lf = new LinkedHashMap<>();
+                        lf.put("id", rs.getInt("id"));
+                        lf.put("subscriptionId", rs.getInt("subscription_id"));
+                        lf.put("daysLate", rs.getInt("days_late"));
+                        lf.put("amount", amt);
+                        lf.put("paid", paid);
+                        lf.put("calculatedDate", rs.getString("calculated_date"));
+                        lateFees.add(lf);
+                    }
+                }
+
+                // Cancellations
+                List<Map<String, Object>> cancels = new ArrayList<>();
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT * FROM cancellations WHERE member_id=? ORDER BY id DESC")) {
+                    ps.setInt(1, id);
+                    ResultSet rs = ps.executeQuery();
+                    while (rs.next()) {
+                        cancels.add(Map.of(
+                                "subscriptionId", rs.getInt("subscription_id"),
+                                "amountPaid", rs.getDouble("amount_paid"),
+                                "refundAmount", rs.getDouble("refund_amount"),
+                                "reason", rs.getString("reason"),
+                                "cancelledDate", rs.getString("cancelled_date")
+                        ));
+                    }
+                }
+
+                double totalDue = subs.stream()
+                        .filter(s -> !Boolean.TRUE.equals(s.get("cancelled")))
+                        .mapToDouble(s -> ((Number) s.get("finalPrice")).doubleValue())
+                        .sum();
+                double remaining = Math.max(0, totalDue - totalPaid);
+
+                Map<String, Object> resp = new LinkedHashMap<>();
+                resp.put("member", memberInfo);
+                resp.put("subscriptions", subs);
+                resp.put("payments", payments);
+                resp.put("attendance", attendance);
+                resp.put("lateFees", lateFees);
+                resp.put("cancellations", cancels);
+                resp.put("totalDue", totalDue);
+                resp.put("totalPaid", totalPaid);
+                resp.put("remaining", remaining);
+                resp.put("unpaidLateFees", unpaidFees);
+                ctx.json(resp);
+            }
+        });
+
         app.post("/api/members", ctx -> {
             Map<String, Object> body = ctx.bodyAsClass(Map.class);
             String name = Objects.toString(body.get("name"), "").trim();
-            int age = Integer.parseInt(Objects.toString(body.get("age"), "0"));
+            int age = parseIntSafe(body.get("age"), -1);
             String email = Objects.toString(body.get("email"), "").trim();
             String phone = Objects.toString(body.get("phone"), "").trim();
 
@@ -84,33 +210,37 @@ public class Main {
                 String message = memberService.registerMember(name, age, email, phone);
                 ctx.json(Map.of("ok", true, "message", message));
             } catch (Exception e) {
-                ctx.status(400).json(Map.of("ok", false, "message", e.getMessage()));
+                ctx.status(400).json(Map.of("ok", false, "message", friendlyError(e)));
             }
         });
 
         app.put("/api/members/{id}", ctx -> {
-            int id = Integer.parseInt(ctx.pathParam("id"));
+            int id = parseIntSafe(ctx.pathParam("id"), 0);
             Map<String, Object> body = ctx.bodyAsClass(Map.class);
             String newName = Objects.toString(body.get("name"), "");
-            int newAge = Integer.parseInt(Objects.toString(body.get("age"), "0"));
+            int newAge = parseIntSafe(body.get("age"), -1);
+            String newEmail = body.containsKey("email") ? Objects.toString(body.get("email"), "") : null;
+            String newPhone = body.containsKey("phone") ? Objects.toString(body.get("phone"), "") : null;
 
             try (Connection c = Database.connect()) {
                 Member existing = findMember(c, id);
-                Member updated = memberUpdateService.updateMember(existing, newName, newAge);
-                try (PreparedStatement ps = c.prepareStatement("UPDATE members SET name=?, age=? WHERE id=?")) {
+                Member updated = memberUpdateService.updateMember(existing, newName, newAge, newEmail, newPhone);
+                try (PreparedStatement ps = c.prepareStatement("UPDATE members SET name=?, age=?, email=?, phone=? WHERE id=?")) {
                     ps.setString(1, updated.getName());
                     ps.setInt(2, updated.getAge());
-                    ps.setInt(3, id);
+                    ps.setString(3, updated.getEmail());
+                    ps.setString(4, updated.getPhone());
+                    ps.setInt(5, id);
                     ps.executeUpdate();
                 }
                 ctx.json(Map.of("ok", true, "message", "Member updated successfully"));
             } catch (Exception e) {
-                ctx.status(400).json(Map.of("ok", false, "message", e.getMessage()));
+                ctx.status(400).json(Map.of("ok", false, "message", friendlyError(e)));
             }
         });
 
         app.delete("/api/members/{id}", ctx -> {
-            int id = Integer.parseInt(ctx.pathParam("id"));
+            int id = parseIntSafe(ctx.pathParam("id"), 0);
             try (Connection c = Database.connect()) {
                 Member m = findMember(c, id);
                 boolean hasActive = hasActiveSubscription(c, id, LocalDate.now());
@@ -121,7 +251,7 @@ public class Main {
                 }
                 ctx.json(Map.of("ok", true, "message", msg));
             } catch (Exception e) {
-                ctx.status(400).json(Map.of("ok", false, "message", e.getMessage()));
+                ctx.status(400).json(Map.of("ok", false, "message", friendlyError(e)));
             }
         });
 
@@ -146,8 +276,8 @@ public class Main {
         app.post("/api/plans", ctx -> {
             Map<String, Object> body = ctx.bodyAsClass(Map.class);
             String name = Objects.toString(body.get("name"), "");
-            double price = Double.parseDouble(Objects.toString(body.get("price"), "0"));
-            int duration = Integer.parseInt(Objects.toString(body.get("durationMonths"), "0"));
+            double price = parseDoubleSafe(body.get("price"), -1);
+            int duration = parseIntSafe(body.get("durationMonths"), -1);
 
             try {
                 String msg = planService.addPlan(name, price, duration);
@@ -161,41 +291,25 @@ public class Main {
                 }
                 ctx.json(Map.of("ok", true, "message", msg));
             } catch (Exception e) {
-                ctx.status(400).json(Map.of("ok", false, "message", e.getMessage()));
+                ctx.status(400).json(Map.of("ok", false, "message", friendlyError(e)));
             }
         });
 
-        // ===== SUBSCRIPTIONS: Req #7, #8, #9, #10, #18 =====
+        // ===== SUBSCRIPTIONS: Req #7, #8, #9, #10, #12-#14, #18 =====
         app.get("/api/subscriptions", ctx -> {
             List<Map<String, Object>> list = new ArrayList<>();
             LocalDate today = LocalDate.now();
             try (Connection c = Database.connect();
                  Statement s = c.createStatement();
                  ResultSet rs = s.executeQuery("""
-                     SELECT s.id, m.name AS member_name, m.age AS member_age, p.name AS plan_name,
-                            p.price AS plan_price, s.start_date, s.end_date, s.cancelled
+                     SELECT s.*, m.name AS member_name, m.age AS member_age, p.name AS plan_name, p.price AS plan_price
                      FROM subscriptions s
                      JOIN members m ON s.member_id = m.id
                      JOIN plans p ON s.plan_id = p.id
                      ORDER BY s.id DESC
                  """)) {
                 while (rs.next()) {
-                    String endStr = rs.getString("end_date");
-                    int daysLeft = (int) ChronoUnit.DAYS.between(today, LocalDate.parse(endStr));
-                    boolean cancelled = rs.getInt("cancelled") == 1;
-                    boolean alert = !cancelled && notificationService.shouldNotifyBeforeExpiry(
-                            new Member(rs.getString("member_name"), rs.getInt("member_age")), daysLeft);
-                    list.add(Map.of(
-                            "id", rs.getInt("id"),
-                            "memberName", rs.getString("member_name"),
-                            "planName", rs.getString("plan_name"),
-                            "planPrice", rs.getDouble("plan_price"),
-                            "startDate", rs.getString("start_date"),
-                            "endDate", endStr,
-                            "cancelled", cancelled,
-                            "expiryAlert", alert,
-                            "daysLeft", daysLeft
-                    ));
+                    list.add(buildSubRow(rs, today, notificationService));
                 }
             }
             ctx.json(list);
@@ -203,120 +317,351 @@ public class Main {
 
         app.post("/api/enroll", ctx -> {
             Map<String, Object> body = ctx.bodyAsClass(Map.class);
-            int memberId = Integer.parseInt(Objects.toString(body.get("memberId"), "0"));
-            int planId = Integer.parseInt(Objects.toString(body.get("planId"), "0"));
+            int memberId = parseIntSafe(body.get("memberId"), 0);
+            int planId = parseIntSafe(body.get("planId"), 0);
             LocalDate startDate = LocalDate.parse(Objects.toString(body.get("startDate"), LocalDate.now().toString()));
             LocalDate today = LocalDate.now();
 
             try (Connection c = Database.connect()) {
-                Member member = findMember(c, memberId);
-                Plan plan = findPlan(c, planId);
-                Subscription existing = latestActiveSubscription(c, memberId);
+                c.setAutoCommit(false);
+                try {
+                    Member member = findMember(c, memberId);
+                    Plan plan = findPlan(c, planId);
+                    Subscription existing = latestActiveSubscription(c, memberId);
+                    Subscription newSub = enrollmentService.enroll(member, plan, startDate, existing, today);
 
-                Subscription newSub = enrollmentService.enroll(member, plan, startDate, existing, today);
+                    int longPct = discountService.longTermDiscountPercent(plan.getDurationMonths());
+                    int stuPct = discountService.studentDiscountPercent(member.getAge());
+                    int appliedPct = discountService.highestDiscountPercent(plan.getDurationMonths(), member.getAge());
+                    String discountType = appliedPct == 0 ? "None"
+                            : (stuPct >= longPct && stuPct > 0 ? "Student (<25)" : "Long-term (6+ mo)");
+                    double finalPrice = discountService.finalPrice(plan.getPrice(), appliedPct);
 
-                try (PreparedStatement ps = c.prepareStatement(
-                        "INSERT INTO subscriptions(member_id, plan_id, start_date, end_date) VALUES (?, ?, ?, ?)")) {
-                    ps.setInt(1, memberId);
-                    ps.setInt(2, planId);
-                    ps.setString(3, startDate.toString());
-                    ps.setString(4, newSub.getEndDate().toString());
-                    ps.executeUpdate();
+                    try (PreparedStatement ps = c.prepareStatement(
+                            "INSERT INTO subscriptions(member_id, plan_id, start_date, end_date, base_price, discount_percent, discount_type, final_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
+                        ps.setInt(1, memberId);
+                        ps.setInt(2, planId);
+                        ps.setString(3, startDate.toString());
+                        ps.setString(4, newSub.getEndDate().toString());
+                        ps.setDouble(5, plan.getPrice());
+                        ps.setInt(6, appliedPct);
+                        ps.setString(7, discountType);
+                        ps.setDouble(8, finalPrice);
+                        ps.executeUpdate();
+                    }
+                    c.commit();
+                    ctx.json(Map.of("ok", true, "message",
+                            String.format("Enrollment successful — ends %s | Base: %.2f | Discount: %d%% (%s) | Due: %.2f JOD",
+                                    newSub.getEndDate(), plan.getPrice(), appliedPct, discountType, finalPrice)));
+                } catch (Exception e) {
+                    c.rollback();
+                    throw e;
+                } finally {
+                    c.setAutoCommit(true);
                 }
-                ctx.json(Map.of("ok", true, "message", "Enrollment successful — ends on " + newSub.getEndDate()));
             } catch (Exception e) {
-                ctx.status(400).json(Map.of("ok", false, "message", e.getMessage()));
+                ctx.status(400).json(Map.of("ok", false, "message", friendlyError(e)));
             }
         });
 
         app.post("/api/subscriptions/{id}/renew", ctx -> {
-            int subId = Integer.parseInt(ctx.pathParam("id"));
+            int subId = parseIntSafe(ctx.pathParam("id"), 0);
             Map<String, Object> body = ctx.bodyAsClass(Map.class);
-            int months = Integer.parseInt(Objects.toString(body.get("months"), "0"));
+            int months = parseIntSafe(body.get("months"), 0);
             LocalDate today = LocalDate.now();
 
             try (Connection c = Database.connect()) {
                 Subscription sub = null;
-                try (PreparedStatement ps = c.prepareStatement("SELECT end_date FROM subscriptions WHERE id=? AND cancelled=0")) {
+                int memberId = 0;
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT member_id, end_date FROM subscriptions WHERE id=? AND cancelled=0")) {
                     ps.setInt(1, subId);
                     ResultSet rs = ps.executeQuery();
-                    if (rs.next()) sub = new Subscription(LocalDate.parse(rs.getString("end_date")));
+                    if (rs.next()) {
+                        memberId = rs.getInt("member_id");
+                        sub = new Subscription(LocalDate.parse(rs.getString("end_date")));
+                    }
                 }
                 if (sub == null) {
-                    ctx.status(404).json(Map.of("ok", false, "message", "Subscription not found"));
+                    ctx.status(404).json(Map.of("ok", false, "message", "Active subscription not found"));
                     return;
                 }
+                LocalDate oldEnd = sub.getEndDate();
                 String msg = subscriptionService.renewSubscription(sub, months, today);
+                int daysLate = (int) Math.max(0, ChronoUnit.DAYS.between(oldEnd, today));
+                double fee = lateFeeService.calculateLateFee(daysLate);
+
                 try (PreparedStatement ps = c.prepareStatement("UPDATE subscriptions SET end_date=? WHERE id=?")) {
                     ps.setString(1, sub.getEndDate().toString());
                     ps.setInt(2, subId);
                     ps.executeUpdate();
                 }
-                ctx.json(Map.of("ok", true, "message", msg + " — new end: " + sub.getEndDate()));
+                String extra = fee > 0 ? String.format(" | Late fee due: %.2f JOD (%d days late)", fee, daysLate) : "";
+                if (fee > 0) {
+                    recordLateFeeIfNew(c, memberId, subId, oldEnd.toString(), daysLate, fee, today);
+                }
+                ctx.json(Map.of("ok", true, "message", msg + " — new end: " + sub.getEndDate() + extra));
             } catch (Exception e) {
-                ctx.status(400).json(Map.of("ok", false, "message", e.getMessage()));
+                ctx.status(400).json(Map.of("ok", false, "message", friendlyError(e)));
             }
         });
 
         app.post("/api/subscriptions/{id}/cancel", ctx -> {
-            int subId = Integer.parseInt(ctx.pathParam("id"));
+            int subId = parseIntSafe(ctx.pathParam("id"), 0);
             Map<String, Object> body = ctx.bodyAsClass(Map.class);
             LocalDate cancelDate = LocalDate.parse(Objects.toString(body.get("date"), LocalDate.now().toString()));
 
             try (Connection c = Database.connect()) {
-                Subscription sub = null;
-                try (PreparedStatement ps = c.prepareStatement("""
-                    SELECT s.start_date, s.end_date, s.cancelled, p.price
-                    FROM subscriptions s JOIN plans p ON s.plan_id = p.id WHERE s.id=?
-                """)) {
+                c.setAutoCommit(false);
+                try {
+                    Subscription sub = null;
+                    int memberId = 0;
+                    double paidAmount = 0.0;
+                    Integer originalPaymentId = null;
+
+                    try (PreparedStatement ps = c.prepareStatement("""
+                        SELECT s.member_id, s.start_date, s.end_date, s.cancelled, s.final_price, p.price
+                        FROM subscriptions s JOIN plans p ON s.plan_id = p.id WHERE s.id=?
+                    """)) {
+                        ps.setInt(1, subId);
+                        ResultSet rs = ps.executeQuery();
+                        if (rs.next()) {
+                            memberId = rs.getInt("member_id");
+                            paidAmount = getPaidForSubscription(c, subId);
+                            originalPaymentId = getFirstPaymentId(c, subId);
+                            double baseForRefund = paidAmount > 0 ? paidAmount :
+                                    (rs.getDouble("final_price") > 0 ? rs.getDouble("final_price") : rs.getDouble("price"));
+                            sub = new Subscription(
+                                    LocalDate.parse(rs.getString("start_date")),
+                                    LocalDate.parse(rs.getString("end_date")),
+                                    baseForRefund
+                            );
+                            sub.setCancelled(rs.getInt("cancelled") == 1);
+                        }
+                    }
+                    double refund = paidAmount > 0 ? cancellationService.cancelSubscription(sub, cancelDate) : 0.0;
+                    if (paidAmount == 0) {
+                        cancellationService.cancelSubscription(sub, cancelDate);
+                    }
+                    String reason = paidAmount == 0 ? "No payment recorded for this subscription"
+                            : (refund > 0 ? "Cancelled within 3-day refund window" : "Cancelled after 3-day refund window");
+
+                    try (PreparedStatement ps = c.prepareStatement(
+                            "UPDATE subscriptions SET cancelled=1, cancellation_date=?, refund_amount=? WHERE id=?")) {
+                        ps.setString(1, cancelDate.toString());
+                        ps.setDouble(2, refund);
+                        ps.setInt(3, subId);
+                        ps.executeUpdate();
+                    }
+                    try (PreparedStatement ps = c.prepareStatement("""
+                        INSERT INTO cancellations(member_id, subscription_id, original_payment_id, amount_paid, refund_amount, reason, cancelled_date)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """)) {
+                        ps.setInt(1, memberId);
+                        ps.setInt(2, subId);
+                        if (originalPaymentId == null) ps.setNull(3, Types.INTEGER);
+                        else ps.setInt(3, originalPaymentId);
+                        ps.setDouble(4, paidAmount);
+                        ps.setDouble(5, refund);
+                        ps.setString(6, reason);
+                        ps.setString(7, cancelDate.toString());
+                        ps.executeUpdate();
+                    }
+                    c.commit();
+                    ctx.json(Map.of("ok", true, "message",
+                            String.format("Cancelled | Paid: %.2f JOD | Refund: %.2f JOD (%s)", paidAmount, refund, reason)));
+                } catch (Exception e) {
+                    c.rollback();
+                    throw e;
+                } finally {
+                    c.setAutoCommit(true);
+                }
+            } catch (Exception e) {
+                ctx.status(400).json(Map.of("ok", false, "message", friendlyError(e)));
+            }
+        });
+
+        // ===== LATE FEES (linked to subscriptions, no double charging): Req #15 =====
+        app.get("/api/late-fees", ctx -> {
+            List<Map<String, Object>> list = new ArrayList<>();
+            try (Connection c = Database.connect();
+                 Statement s = c.createStatement();
+                 ResultSet rs = s.executeQuery("""
+                     SELECT lf.*, m.name AS member_name
+                     FROM late_fees lf JOIN members m ON lf.member_id = m.id
+                     ORDER BY lf.id DESC
+                 """)) {
+                while (rs.next()) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("id", rs.getInt("id"));
+                    row.put("memberName", rs.getString("member_name"));
+                    row.put("subscriptionId", rs.getInt("subscription_id"));
+                    row.put("daysLate", rs.getInt("days_late"));
+                    row.put("amount", rs.getDouble("amount"));
+                    row.put("paid", rs.getInt("paid") == 1);
+                    row.put("calculatedDate", rs.getString("calculated_date"));
+                    list.add(row);
+                }
+            }
+            ctx.json(list);
+        });
+
+        app.post("/api/subscriptions/{id}/late-fee", ctx -> {
+            int subId = parseIntSafe(ctx.pathParam("id"), 0);
+            LocalDate today = LocalDate.now();
+            try (Connection c = Database.connect()) {
+                int memberId = 0;
+                LocalDate endDate = null;
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT member_id, end_date FROM subscriptions WHERE id=? AND cancelled=0")) {
                     ps.setInt(1, subId);
                     ResultSet rs = ps.executeQuery();
                     if (rs.next()) {
-                        sub = new Subscription(
-                                LocalDate.parse(rs.getString("start_date")),
-                                LocalDate.parse(rs.getString("end_date")),
-                                rs.getDouble("price")
-                        );
-                        sub.setCancelled(rs.getInt("cancelled") == 1);
+                        memberId = rs.getInt("member_id");
+                        endDate = LocalDate.parse(rs.getString("end_date"));
                     }
                 }
-                double refund = cancellationService.cancelSubscription(sub, cancelDate);
-                try (PreparedStatement ps = c.prepareStatement("UPDATE subscriptions SET cancelled=1 WHERE id=?")) {
-                    ps.setInt(1, subId);
-                    ps.executeUpdate();
+                if (endDate == null) {
+                    ctx.status(404).json(Map.of("ok", false, "message", "Active/expired subscription not found"));
+                    return;
                 }
-                ctx.json(Map.of("ok", true, "message", String.format("Subscription cancelled — refund: %.2f JOD", refund)));
-            } catch (Exception e) {
-                ctx.status(400).json(Map.of("ok", false, "message", e.getMessage()));
+                int daysLate = (int) ChronoUnit.DAYS.between(endDate, today);
+                if (daysLate <= 0) {
+                    ctx.json(Map.of("ok", true, "message", "Subscription is not overdue (0.00 JOD late fee)"));
+                    return;
+                }
+                double fee = lateFeeService.calculateLateFee(daysLate);
+                if (fee == 0.0) {
+                    ctx.json(Map.of("ok", true, "message", "Within 7-day grace period (" + daysLate + " days late) — Fee: 0.00 JOD"));
+                    return;
+                }
+                boolean inserted = recordLateFeeIfNew(c, memberId, subId, endDate.toString(), daysLate, fee, today);
+                if (!inserted) {
+                    ctx.status(400).json(Map.of("ok", false, "message", "Late fee already recorded for this overdue period"));
+                    return;
+                }
+                ctx.json(Map.of("ok", true, "message",
+                        String.format("Late fee recorded: %.2f JOD (%d days late)", fee, daysLate)));
             }
+        });
+
+        app.post("/api/late-fees/{id}/pay", ctx -> {
+            int feeId = parseIntSafe(ctx.pathParam("id"), 0);
+            LocalDate today = LocalDate.now();
+            try (Connection c = Database.connect()) {
+                c.setAutoCommit(false);
+                try {
+                    int memberId = 0, subId = 0;
+                    double amount = 0.0;
+                    boolean alreadyPaid = false;
+                    try (PreparedStatement ps = c.prepareStatement("SELECT * FROM late_fees WHERE id=?")) {
+                        ps.setInt(1, feeId);
+                        ResultSet rs = ps.executeQuery();
+                        if (!rs.next()) {
+                            ctx.status(404).json(Map.of("ok", false, "message", "Late fee record not found"));
+                            return;
+                        }
+                        memberId = rs.getInt("member_id");
+                        subId = rs.getInt("subscription_id");
+                        amount = rs.getDouble("amount");
+                        alreadyPaid = rs.getInt("paid") == 1;
+                    }
+                    if (alreadyPaid) {
+                        ctx.status(400).json(Map.of("ok", false, "message", "Late fee is already paid"));
+                        return;
+                    }
+                    try (PreparedStatement ps = c.prepareStatement("UPDATE late_fees SET paid=1, paid_date=? WHERE id=?")) {
+                        ps.setString(1, today.toString());
+                        ps.setInt(2, feeId);
+                        ps.executeUpdate();
+                    }
+                    try (PreparedStatement ps = c.prepareStatement(
+                            "INSERT INTO payments(member_id, subscription_id, amount, date, note) VALUES (?, ?, ?, ?, ?)")) {
+                        ps.setInt(1, memberId);
+                        ps.setInt(2, subId);
+                        ps.setDouble(3, amount);
+                        ps.setString(4, today.toString());
+                        ps.setString(5, "Late fee payment");
+                        ps.executeUpdate();
+                    }
+                    c.commit();
+                    ctx.json(Map.of("ok", true, "message", String.format("Late fee paid: %.2f JOD", amount)));
+                } catch (Exception e) {
+                    c.rollback();
+                    throw e;
+                } finally {
+                    c.setAutoCommit(true);
+                }
+            }
+        });
+
+        app.get("/api/late-fee", ctx -> {
+            int days = parseIntSafe(ctx.queryParam("days"), 0);
+            ctx.json(Map.of("daysLate", days, "fee", lateFeeService.calculateLateFee(days)));
         });
 
         // ===== DISCOUNTS: Req #12, #13, #14 =====
         app.get("/api/discount", ctx -> {
-            double basePrice = Double.parseDouble(Objects.toString(ctx.queryParam("price"), "0"));
-            int months = Integer.parseInt(Objects.toString(ctx.queryParam("months"), "1"));
-            int age = Integer.parseInt(Objects.toString(ctx.queryParam("age"), "25"));
+            double basePrice = parseDoubleSafe(ctx.queryParam("price"), 0);
+            int months = parseIntSafe(ctx.queryParam("months"), 1);
+            int age = parseIntSafe(ctx.queryParam("age"), 25);
             int longPct = discountService.longTermDiscountPercent(months);
             int stuPct = discountService.studentDiscountPercent(age);
             int bestPct = discountService.highestDiscountPercent(months, age);
             double finalPrice = discountService.finalPrice(basePrice, bestPct);
-            ctx.json(Map.of("longTerm", longPct, "student", stuPct, "applied", bestPct, "finalPrice", finalPrice));
+            String type = bestPct == 0 ? "None" : (stuPct >= longPct && stuPct > 0 ? "Student (<25)" : "Long-term (6+ mo)");
+            ctx.json(Map.of("longTerm", longPct, "student", stuPct, "applied", bestPct, "type", type, "finalPrice", finalPrice));
         });
 
-        // ===== LATE FEE: Req #15 =====
-        app.get("/api/late-fee", ctx -> {
-            int days = Integer.parseInt(Objects.toString(ctx.queryParam("days"), "0"));
-            ctx.json(Map.of("daysLate", days, "fee", lateFeeService.calculateLateFee(days)));
+        // ===== ATTENDANCE + MULTI-MONTH REPORT: Req #16 & #17 =====
+        app.get("/api/attendance", ctx -> {
+            String from = Objects.toString(ctx.queryParam("from"), "2000-01-01");
+            String to = Objects.toString(ctx.queryParam("to"), "2099-12-31");
+            List<Map<String, Object>> list = new ArrayList<>();
+            try (Connection c = Database.connect();
+                 PreparedStatement ps = c.prepareStatement("""
+                     SELECT a.id, a.member_id, m.name AS member_name, a.check_in_date
+                     FROM attendance a JOIN members m ON a.member_id = m.id
+                     WHERE a.check_in_date BETWEEN ? AND ?
+                     ORDER BY a.check_in_date DESC, a.id DESC
+                 """)) {
+                ps.setString(1, from);
+                ps.setString(2, to);
+                ResultSet rs = ps.executeQuery();
+                while (rs.next()) {
+                    list.add(Map.of(
+                            "id", rs.getInt("id"),
+                            "memberId", rs.getInt("member_id"),
+                            "memberName", rs.getString("member_name"),
+                            "date", rs.getString("check_in_date")
+                    ));
+                }
+            }
+            ctx.json(Map.of("count", list.size(), "records", list));
         });
 
-        // ===== ATTENDANCE: Req #16 & #17 =====
         app.post("/api/attendance", ctx -> {
             Map<String, Object> body = ctx.bodyAsClass(Map.class);
-            int memberId = Integer.parseInt(Objects.toString(body.get("memberId"), "0"));
+            int memberId = parseIntSafe(body.get("memberId"), 0);
             LocalDate visitDate = LocalDate.parse(Objects.toString(body.get("date"), LocalDate.now().toString()));
 
             try (Connection c = Database.connect()) {
                 Member m = findMember(c, memberId);
+                if (m == null) {
+                    ctx.status(400).json(Map.of("ok", false, "message", "Member not found"));
+                    return;
+                }
+                // Check duplicate visit same day
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT COUNT(*) FROM attendance WHERE member_id=? AND check_in_date=?")) {
+                    ps.setInt(1, memberId);
+                    ps.setString(2, visitDate.toString());
+                    ResultSet rs = ps.executeQuery();
+                    if (rs.next() && rs.getInt(1) > 0) {
+                        ctx.status(400).json(Map.of("ok", false, "message", "Attendance already recorded for this member on " + visitDate));
+                        return;
+                    }
+                }
                 Subscription sub = latestActiveSubscription(c, memberId);
                 LocalDate endDate = sub == null ? null : sub.getEndDate();
                 int visits = 0;
@@ -334,58 +679,221 @@ public class Main {
                     ps.setString(2, visitDate.toString());
                     ps.executeUpdate();
                 }
-                ctx.json(Map.of("ok", true, "message", msg + " (monthly visits: " + (visits + 1) + "/30)"));
+                ctx.json(Map.of("ok", true, "message", msg + " for " + m.getName() + " (monthly visits: " + (visits + 1) + "/30)"));
             } catch (Exception e) {
-                ctx.status(400).json(Map.of("ok", false, "message", e.getMessage()));
+                ctx.status(400).json(Map.of("ok", false, "message", friendlyError(e)));
             }
         });
 
-        // ===== PAYMENTS & REVENUE REPORT: Req #11 & #20 =====
-        app.post("/api/payments", ctx -> {
-            Map<String, Object> body = ctx.bodyAsClass(Map.class);
-            double planPrice = Double.parseDouble(Objects.toString(body.get("planPrice"), "0"));
-            double amount = Double.parseDouble(Objects.toString(body.get("amount"), "0"));
-            LocalDate date = LocalDate.parse(Objects.toString(body.get("date"), LocalDate.now().toString()));
-
-            try {
-                String msg = paymentService.recordPayment(planPrice, amount, date);
-                try (Connection c = Database.connect();
-                     PreparedStatement ps = c.prepareStatement("INSERT INTO payments(amount, date) VALUES (?, ?)")) {
-                    ps.setDouble(1, amount);
-                    ps.setString(2, date.toString());
-                    ps.executeUpdate();
-                }
-                ctx.json(Map.of("ok", true, "message", msg));
-            } catch (Exception e) {
-                ctx.status(400).json(Map.of("ok", false, "message", e.getMessage()));
-            }
-        });
-
-        app.get("/api/revenue", ctx -> {
-            int month = Integer.parseInt(Objects.toString(ctx.queryParam("month"), "1"));
-            int year = Integer.parseInt(Objects.toString(ctx.queryParam("year"), "2026"));
+        // ===== PAYMENTS (linked to member & subscription): Req #11 =====
+        app.get("/api/payments", ctx -> {
+            List<Map<String, Object>> list = new ArrayList<>();
             try (Connection c = Database.connect();
                  Statement s = c.createStatement();
-                 ResultSet rs = s.executeQuery("SELECT amount, date FROM payments")) {
-                List<Payment> payments = new ArrayList<>();
+                 ResultSet rs = s.executeQuery("""
+                     SELECT p.id, p.member_id, p.subscription_id, p.amount, p.date, p.note,
+                            m.name AS member_name
+                     FROM payments p LEFT JOIN members m ON p.member_id = m.id
+                     ORDER BY p.id DESC
+                 """)) {
                 while (rs.next()) {
-                    payments.add(new Payment(rs.getDouble("amount"), LocalDate.parse(rs.getString("date"))));
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("id", rs.getInt("id"));
+                    row.put("memberId", rs.getObject("member_id"));
+                    row.put("memberName", Objects.toString(rs.getString("member_name"), "—"));
+                    row.put("subscriptionId", rs.getObject("subscription_id"));
+                    row.put("amount", rs.getDouble("amount"));
+                    row.put("date", rs.getString("date"));
+                    row.put("note", Objects.toString(rs.getString("note"), ""));
+                    list.add(row);
                 }
-                double total = reportService.monthlyRevenue(payments, month, year);
-                ctx.json(Map.of("ok", true, "month", month, "year", year, "total", total));
+            }
+            ctx.json(list);
+        });
+
+        app.post("/api/payments", ctx -> {
+            Map<String, Object> body = ctx.bodyAsClass(Map.class);
+            int subscriptionId = parseIntSafe(body.get("subscriptionId"), 0);
+            double amount = parseDoubleSafe(body.get("amount"), -1);
+            LocalDate date = LocalDate.parse(Objects.toString(body.get("date"), LocalDate.now().toString()));
+            String note = Objects.toString(body.get("note"), "Subscription payment").trim();
+
+            try (Connection c = Database.connect()) {
+                if (amount <= 0) throw new IllegalArgumentException("Payment amount must be greater than zero");
+
+                int memberId = 0;
+                double due = 0.0;
+                try (PreparedStatement ps = c.prepareStatement("""
+                    SELECT s.member_id, s.final_price, p.price
+                    FROM subscriptions s JOIN plans p ON s.plan_id = p.id WHERE s.id=?
+                """)) {
+                    ps.setInt(1, subscriptionId);
+                    ResultSet rs = ps.executeQuery();
+                    if (!rs.next()) throw new IllegalArgumentException("Subscription not found");
+                    memberId = rs.getInt("member_id");
+                    due = rs.getDouble("final_price") > 0 ? rs.getDouble("final_price") : rs.getDouble("price");
+                }
+                double alreadyPaid = getPaidForSubscription(c, subscriptionId);
+                double remaining = Math.max(0, due - alreadyPaid);
+
+                if (remaining == 0) {
+                    // Use PaymentService exact validation if user explicitly pays plan price, otherwise tell them it's paid
+                    throw new IllegalArgumentException("This subscription is already fully paid");
+                }
+                if (amount > remaining + 0.001) {
+                    throw new IllegalArgumentException(String.format("Amount exceeds remaining balance (%.2f JOD)", remaining));
+                }
+
+                // Store linked payment (keep PaymentService untouched)
+                if (Math.abs(amount - due) < 0.001) {
+                    paymentService.recordPayment(due, amount, date);
+                }
+                c.setAutoCommit(false);
+                try {
+                    try (PreparedStatement ps = c.prepareStatement(
+                            "INSERT INTO payments(member_id, subscription_id, amount, date, note) VALUES (?, ?, ?, ?, ?)")) {
+                        ps.setInt(1, memberId);
+                        ps.setInt(2, subscriptionId);
+                        ps.setDouble(3, amount);
+                        ps.setString(4, date.toString());
+                        ps.setString(5, note);
+                        ps.executeUpdate();
+                    }
+                    try (PreparedStatement ps = c.prepareStatement(
+                            "UPDATE subscriptions SET amount_paid = COALESCE(amount_paid, 0) + ? WHERE id=?")) {
+                        ps.setDouble(1, amount);
+                        ps.setInt(2, subscriptionId);
+                        ps.executeUpdate();
+                    }
+                    c.commit();
+                } catch (Exception e) {
+                    c.rollback();
+                    throw e;
+                } finally {
+                    c.setAutoCommit(true);
+                }
+                double newRemaining = Math.max(0, remaining - amount);
+                ctx.json(Map.of("ok", true, "message",
+                        String.format("Payment recorded: %.2f JOD | Remaining: %.2f JOD", amount, newRemaining)));
             } catch (Exception e) {
-                ctx.status(400).json(Map.of("ok", false, "message", e.getMessage()));
+                ctx.status(400).json(Map.of("ok", false, "message", friendlyError(e)));
+            }
+        });
+
+        // ===== REVENUE REPORT (Actual vs Expected): Req #20 =====
+        app.get("/api/revenue", ctx -> {
+            int month = parseIntSafe(ctx.queryParam("month"), -1);
+            int year = parseIntSafe(ctx.queryParam("year"), -1);
+            try (Connection c = Database.connect()) {
+                List<Payment> payments = new ArrayList<>();
+                try (Statement s = c.createStatement();
+                     ResultSet rs = s.executeQuery("SELECT amount, date FROM payments")) {
+                    while (rs.next()) {
+                        payments.add(new Payment(rs.getDouble("amount"), LocalDate.parse(rs.getString("date"))));
+                    }
+                }
+                double actual = reportService.monthlyRevenue(payments, month, year);
+
+                // Expected revenue: non-cancelled subscriptions whose end_date falls in requested month/year
+                double expected = 0.0;
+                try (Statement s = c.createStatement();
+                     ResultSet rs = s.executeQuery("""
+                         SELECT s.end_date, s.final_price, p.price
+                         FROM subscriptions s JOIN plans p ON s.plan_id = p.id
+                         WHERE s.cancelled=0
+                     """)) {
+                    while (rs.next()) {
+                        LocalDate end = LocalDate.parse(rs.getString("end_date"));
+                        if (end.getMonthValue() == month && end.getYear() == year) {
+                            expected += rs.getDouble("final_price") > 0 ? rs.getDouble("final_price") : rs.getDouble("price");
+                        }
+                    }
+                }
+                ctx.json(Map.of("ok", true, "month", month, "year", year, "actual", actual, "expected", expected));
+            } catch (Exception e) {
+                ctx.status(400).json(Map.of("ok", false, "message", friendlyError(e)));
             }
         });
 
         System.out.println("Gym Membership System running at http://localhost:8081");
     }
 
+    private static Map<String, Object> buildSubRow(ResultSet rs, LocalDate today, NotificationService notif) throws SQLException {
+        int subId = rs.getInt("id");
+        String endStr = rs.getString("end_date");
+        LocalDate end = LocalDate.parse(endStr);
+        int daysLeft = (int) ChronoUnit.DAYS.between(today, end);
+        boolean cancelled = rs.getInt("cancelled") == 1;
+        boolean expired = !cancelled && end.isBefore(today);
+        boolean alert = !cancelled && !expired && notif.shouldNotifyBeforeExpiry(
+                new Member(rs.getString("member_name"), rs.getInt("member_age")), daysLeft);
+        String status = cancelled ? "Cancelled" : (expired ? "Expired" : (alert ? "Expiring Soon" : "Active"));
+        double finalPrice = rs.getDouble("final_price") > 0 ? rs.getDouble("final_price") : rs.getDouble("plan_price");
+
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", subId);
+        row.put("memberId", rs.getInt("member_id"));
+        row.put("memberName", rs.getString("member_name"));
+        row.put("planName", rs.getString("plan_name"));
+        row.put("basePrice", rs.getDouble("base_price") > 0 ? rs.getDouble("base_price") : rs.getDouble("plan_price"));
+        row.put("discountPercent", rs.getInt("discount_percent"));
+        row.put("discountType", Objects.toString(rs.getString("discount_type"), "None"));
+        row.put("finalPrice", finalPrice);
+        row.put("startDate", rs.getString("start_date"));
+        row.put("endDate", endStr);
+        row.put("cancelled", cancelled);
+        row.put("expired", expired);
+        row.put("expiryAlert", alert);
+        row.put("daysLeft", daysLeft);
+        row.put("status", status);
+        try (Connection c2 = Database.connect()) {
+            double paid = getPaidForSubscription(c2, subId);
+            row.put("paid", paid);
+            row.put("remaining", cancelled ? 0.0 : Math.max(0, finalPrice - paid));
+        }
+        return row;
+    }
+
+    private static boolean recordLateFeeIfNew(Connection c, int memberId, int subId, String endSnapshot,
+                                              int daysLate, double amount, LocalDate calcDate) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("""
+            INSERT OR IGNORE INTO late_fees(member_id, subscription_id, end_date_snapshot, days_late, amount, paid, calculated_date)
+            VALUES (?, ?, ?, ?, ?, 0, ?)
+        """)) {
+            ps.setInt(1, memberId);
+            ps.setInt(2, subId);
+            ps.setString(3, endSnapshot);
+            ps.setInt(4, daysLate);
+            ps.setDouble(5, amount);
+            ps.setString(6, calcDate.toString());
+            return ps.executeUpdate() > 0;
+        }
+    }
+
+    private static double getPaidForSubscription(Connection c, int subId) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE subscription_id=? AND note != 'Late fee payment'")) {
+            ps.setInt(1, subId);
+            ResultSet rs = ps.executeQuery();
+            return rs.next() ? rs.getDouble(1) : 0.0;
+        }
+    }
+
+    private static Integer getFirstPaymentId(Connection c, int subId) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT id FROM payments WHERE subscription_id=? ORDER BY id ASC LIMIT 1")) {
+            ps.setInt(1, subId);
+            ResultSet rs = ps.executeQuery();
+            return rs.next() ? rs.getInt(1) : null;
+        }
+    }
+
     private static Member findMember(Connection c, int id) throws SQLException {
-        try (PreparedStatement ps = c.prepareStatement("SELECT name, age FROM members WHERE id=?")) {
+        try (PreparedStatement ps = c.prepareStatement("SELECT name, age, email, phone FROM members WHERE id=?")) {
             ps.setInt(1, id);
             ResultSet rs = ps.executeQuery();
-            return rs.next() ? new Member(rs.getString("name"), rs.getInt("age")) : null;
+            return rs.next() ? new Member(rs.getString("name"), rs.getInt("age"),
+                    rs.getString("email"), rs.getString("phone")) : null;
         }
     }
 
@@ -409,5 +917,22 @@ public class Main {
     private static boolean hasActiveSubscription(Connection c, int memberId, LocalDate today) throws SQLException {
         Subscription s = latestActiveSubscription(c, memberId);
         return s != null && !s.getEndDate().isBefore(today);
+    }
+
+    private static int parseIntSafe(Object val, int fallback) {
+        try { return Integer.parseInt(Objects.toString(val, "").trim()); } catch (Exception e) { return fallback; }
+    }
+
+    private static double parseDoubleSafe(Object val, double fallback) {
+        try { return Double.parseDouble(Objects.toString(val, "").trim()); } catch (Exception e) { return fallback; }
+    }
+
+    private static String friendlyError(Exception e) {
+        String msg = e.getMessage();
+        if (msg == null) return "Operation failed";
+        if (msg.contains("UNIQUE constraint failed: members.email")) return "Email already exists";
+        if (msg.contains("UNIQUE constraint failed: attendance")) return "Attendance already recorded on this date";
+        if (msg.contains("UNIQUE constraint failed: late_fees")) return "Late fee already recorded for this period";
+        return msg;
     }
 }

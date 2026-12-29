@@ -30,6 +30,7 @@ class EnrollmentServiceTest {
     void enrollValidPlanCalculatesEndDate() {
         Plan plan = new Plan("Quarterly", 60.0, 3);
         Subscription sub = service.enroll(member, plan, startDate, null, today);
+        assertEquals(startDate, sub.getStartDate());
         assertEquals(LocalDate.of(2026, 9, 1), sub.getEndDate());
     }
 
@@ -67,6 +68,17 @@ class EnrollmentServiceTest {
         Plan plan = new Plan("Monthly", 25.0, 1);
         Subscription expired = new Subscription(LocalDate.of(2026, 5, 31));
         Subscription result = service.enroll(member, plan, startDate, expired, today);
+        assertEquals(LocalDate.of(2026, 7, 1), result.getEndDate());
+    }
+
+    @Test
+    @Tag("Req8")
+    void enrollWithCancelledSubscriptionAllowed() {
+        Plan plan = new Plan("Monthly", 25.0, 1);
+        Subscription cancelled = new Subscription(LocalDate.of(2026, 5, 15), LocalDate.of(2026, 6, 15), 25.0);
+        cancelled.setCancelled(true);
+        Subscription result = service.enroll(member, plan, startDate, cancelled, today);
+        assertEquals(startDate, result.getStartDate());
         assertEquals(LocalDate.of(2026, 7, 1), result.getEndDate());
     }
 

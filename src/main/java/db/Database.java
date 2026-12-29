@@ -9,7 +9,11 @@ public class Database {
     private static final String URL = "jdbc:sqlite:gym.db";
 
     public static Connection connect() throws SQLException {
-        return DriverManager.getConnection(URL);
+        Connection conn = DriverManager.getConnection(URL);
+        try (Statement st = conn.createStatement()) {
+            st.execute("PRAGMA foreign_keys = ON");
+        }
+        return conn;
     }
 
     public static void init() {
@@ -38,7 +42,14 @@ public class Database {
                     plan_id INTEGER NOT NULL,
                     start_date TEXT NOT NULL,
                     end_date TEXT NOT NULL,
+                    base_price REAL NOT NULL DEFAULT 0,
+                    discount_percent INTEGER NOT NULL DEFAULT 0,
+                    discount_type TEXT NOT NULL DEFAULT 'None',
+                    final_price REAL NOT NULL DEFAULT 0,
+                    amount_paid REAL NOT NULL DEFAULT 0,
                     cancelled INTEGER NOT NULL DEFAULT 0,
+                    cancellation_date TEXT,
+                    refund_amount REAL NOT NULL DEFAULT 0,
                     FOREIGN KEY (member_id) REFERENCES members(id),
                     FOREIGN KEY (plan_id) REFERENCES plans(id)
                 )
@@ -47,8 +58,12 @@ public class Database {
                 CREATE TABLE IF NOT EXISTS payments (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     member_id INTEGER,
+                    subscription_id INTEGER,
                     amount REAL NOT NULL,
-                    date TEXT NOT NULL
+                    date TEXT NOT NULL,
+                    note TEXT DEFAULT '',
+                    FOREIGN KEY (member_id) REFERENCES members(id),
+                    FOREIGN KEY (subscription_id) REFERENCES subscriptions(id)
                 )
             """);
             st.execute("""
@@ -56,11 +71,62 @@ public class Database {
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     member_id INTEGER NOT NULL,
                     check_in_date TEXT NOT NULL,
-                    FOREIGN KEY (member_id) REFERENCES members(id)
+                    FOREIGN KEY (member_id) REFERENCES members(id),
+                    UNIQUE(member_id, check_in_date)
                 )
             """);
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS late_fees (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    member_id INTEGER NOT NULL,
+                    subscription_id INTEGER NOT NULL,
+                    end_date_snapshot TEXT NOT NULL,
+                    days_late INTEGER NOT NULL,
+                    amount REAL NOT NULL,
+                    paid INTEGER NOT NULL DEFAULT 0,
+                    calculated_date TEXT NOT NULL,
+                    paid_date TEXT,
+                    FOREIGN KEY (member_id) REFERENCES members(id),
+                    FOREIGN KEY (subscription_id) REFERENCES subscriptions(id),
+                    UNIQUE(subscription_id, end_date_snapshot)
+                )
+            """);
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS cancellations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    member_id INTEGER NOT NULL,
+                    subscription_id INTEGER NOT NULL UNIQUE,
+                    original_payment_id INTEGER,
+                    amount_paid REAL NOT NULL,
+                    refund_amount REAL NOT NULL,
+                    reason TEXT NOT NULL,
+                    cancelled_date TEXT NOT NULL,
+                    FOREIGN KEY (member_id) REFERENCES members(id),
+                    FOREIGN KEY (subscription_id) REFERENCES subscriptions(id),
+                    FOREIGN KEY (original_payment_id) REFERENCES payments(id)
+                )
+            """);
+
+            // Safe migrations for older gym.db files
+            addColumnIfMissing(st, "subscriptions", "base_price", "REAL NOT NULL DEFAULT 0");
+            addColumnIfMissing(st, "subscriptions", "discount_percent", "INTEGER NOT NULL DEFAULT 0");
+            addColumnIfMissing(st, "subscriptions", "discount_type", "TEXT NOT NULL DEFAULT 'None'");
+            addColumnIfMissing(st, "subscriptions", "final_price", "REAL NOT NULL DEFAULT 0");
+            addColumnIfMissing(st, "subscriptions", "amount_paid", "REAL NOT NULL DEFAULT 0");
+            addColumnIfMissing(st, "subscriptions", "cancellation_date", "TEXT");
+            addColumnIfMissing(st, "subscriptions", "refund_amount", "REAL NOT NULL DEFAULT 0");
+            addColumnIfMissing(st, "payments", "subscription_id", "INTEGER");
+            addColumnIfMissing(st, "payments", "note", "TEXT DEFAULT ''");
         } catch (SQLException e) {
             throw new RuntimeException("Failed to initialize database", e);
+        }
+    }
+
+    private static void addColumnIfMissing(Statement st, String table, String column, String definition) {
+        try {
+            st.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
+        } catch (SQLException ignored) {
+            // Column already exists
         }
     }
 }

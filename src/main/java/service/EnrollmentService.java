@@ -15,10 +15,12 @@ public class EnrollmentService {
         if (plan == null) {
             throw new IllegalArgumentException("Plan is required");
         }
-        if (existingSubscription != null && !existingSubscription.getEndDate().isBefore(today)) {
+        if (existingSubscription != null
+                && !existingSubscription.isCancelled()
+                && !existingSubscription.getEndDate().isBefore(today)) {
             throw new IllegalArgumentException("Member already has an active subscription");
         }
         LocalDate endDate = startDate.plusMonths(plan.getDurationMonths());
-        return new Subscription(endDate);
+        return new Subscription(startDate, endDate, 0.0);
     }
 }
