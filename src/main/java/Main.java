@@ -26,7 +26,6 @@ public class Main {
         EnrollmentService enrollmentService = new EnrollmentService();
         SubscriptionService subscriptionService = new SubscriptionService();
         CancellationService cancellationService = new CancellationService();
-        PaymentService paymentService = new PaymentService();
         DiscountService discountService = new DiscountService();
         LateFeeService lateFeeService = new LateFeeService();
         AttendanceService attendanceService = new AttendanceService();
@@ -37,6 +36,9 @@ public class Main {
                 config.staticFiles.add("/public", Location.CLASSPATH)
         ).start(8081);
 
+        app.exception(Exception.class, (e, ctx) ->
+                ctx.status(400).json(Map.of("ok", false, "message", friendlyError(e))));
+
         // ===== MEMBERS: Req #1, #2, #3, #4, #5, #19 =====
         app.get("/api/members", ctx -> {
             String q = ctx.queryParam("q");
@@ -45,7 +47,7 @@ public class Main {
 
             try (Connection c = Database.connect();
                  Statement s = c.createStatement();
-                 ResultSet rs = s.executeQuery("SELECT * FROM members ORDER BY id DESC")) {
+                 ResultSet rs = s.executeQuery("SELECT * FROM members WHERE deleted=0 ORDER BY id DESC")) {
                 while (rs.next()) {
                     String name = rs.getString("name");
                     int age = rs.getInt("age");
@@ -78,7 +80,7 @@ public class Main {
             LocalDate today = LocalDate.now();
             try (Connection c = Database.connect()) {
                 Map<String, Object> memberInfo = null;
-                try (PreparedStatement ps = c.prepareStatement("SELECT * FROM members WHERE id=?")) {
+                try (PreparedStatement ps = c.prepareStatement("SELECT * FROM members WHERE id=? AND deleted=0")) {
                     ps.setInt(1, id);
                     ResultSet rs = ps.executeQuery();
                     if (rs.next()) {
@@ -99,8 +101,8 @@ public class Main {
                 // Subscriptions
                 List<Map<String, Object>> subs = new ArrayList<>();
                 try (PreparedStatement ps = c.prepareStatement("""
-                    SELECT s.*, p.name AS plan_name, p.price AS plan_price
-                    FROM subscriptions s JOIN plans p ON s.plan_id = p.id
+                    SELECT s.*, m.name AS member_name, m.age AS member_age, p.name AS plan_name, p.price AS plan_price
+                    FROM subscriptions s JOIN plans p ON s.plan_id = p.id JOIN members m ON s.member_id = m.id
                     WHERE s.member_id=? ORDER BY s.id DESC
                 """)) {
                     ps.setInt(1, id);
@@ -182,7 +184,10 @@ public class Main {
                         .filter(s -> !Boolean.TRUE.equals(s.get("cancelled")))
                         .mapToDouble(s -> ((Number) s.get("finalPrice")).doubleValue())
                         .sum();
-                double remaining = Math.max(0, totalDue - totalPaid);
+                // Per subscription: late fees and payments of cancelled subscriptions don't count
+                double remaining = subs.stream()
+                        .mapToDouble(s -> ((Number) s.get("remaining")).doubleValue())
+                        .sum();
 
                 Map<String, Object> resp = new LinkedHashMap<>();
                 resp.put("member", memberInfo);
@@ -225,6 +230,12 @@ public class Main {
             try (Connection c = Database.connect()) {
                 Member existing = findMember(c, id);
                 Member updated = memberUpdateService.updateMember(existing, newName, newAge, newEmail, newPhone);
+                if (!Objects.equals(updated.getPhone(), existing.getPhone())) {
+                    memberService.validatePhone(updated.getPhone());
+                }
+                if (!Objects.equals(updated.getEmail(), existing.getEmail())) {
+                    memberService.validateEmail(updated.getEmail());
+                }
                 try (PreparedStatement ps = c.prepareStatement("UPDATE members SET name=?, age=?, email=?, phone=? WHERE id=?")) {
                     ps.setString(1, updated.getName());
                     ps.setInt(2, updated.getAge());
@@ -245,7 +256,11 @@ public class Main {
                 Member m = findMember(c, id);
                 boolean hasActive = hasActiveSubscription(c, id, LocalDate.now());
                 String msg = memberDeletionService.deleteMember(m, hasActive);
-                try (PreparedStatement ps = c.prepareStatement("DELETE FROM members WHERE id=?")) {
+                // Members with history are hidden, so financial records stay intact
+                String sql = hasHistory(c, id)
+                        ? "UPDATE members SET deleted=1, email=NULL WHERE id=?"
+                        : "DELETE FROM members WHERE id=?";
+                try (PreparedStatement ps = c.prepareStatement(sql)) {
                     ps.setInt(1, id);
                     ps.executeUpdate();
                 }
@@ -330,11 +345,14 @@ public class Main {
                     Subscription existing = latestActiveSubscription(c, memberId);
                     Subscription newSub = enrollmentService.enroll(member, plan, startDate, existing, today);
 
-                    int longPct = discountService.longTermDiscountPercent(plan.getDurationMonths());
-                    int stuPct = discountService.studentDiscountPercent(member.getAge());
-                    int appliedPct = discountService.highestDiscountPercent(plan.getDurationMonths(), member.getAge());
+                    DiscountService.StudentType studentType = db.StudentVerifications.verifiedType(c, memberId);
+                    DiscountService.VerificationStatus verification = studentType == DiscountService.StudentType.NONE
+                            ? DiscountService.VerificationStatus.PENDING : DiscountService.VerificationStatus.VERIFIED;
+                    int stuPct = discountService.studentDiscountPercent(studentType, verification);
+                    int appliedPct = discountService.highestDiscountPercent(
+                            plan.getDurationMonths(), studentType, verification);
                     String discountType = appliedPct == 0 ? "None"
-                            : (stuPct >= longPct && stuPct > 0 ? "Student (<25)" : "Long-term (6+ mo)");
+                            : (appliedPct == stuPct ? "Student (verified)" : "Long-term (6+ mo)");
                     double finalPrice = discountService.finalPrice(plan.getPrice(), appliedPct);
 
                     try (PreparedStatement ps = c.prepareStatement(
@@ -351,8 +369,8 @@ public class Main {
                     }
                     c.commit();
                     ctx.json(Map.of("ok", true, "message",
-                            String.format("Enrollment successful — ends %s | Base: %.2f | Discount: %d%% (%s) | Due: %.2f JOD",
-                                    newSub.getEndDate(), plan.getPrice(), appliedPct, discountType, finalPrice)));
+                            String.format("Enrollment successful — ends %s | Base: %.2f | Discount: %d%% (%s) = %.2f | Due: %.2f JOD",
+                                    newSub.getEndDate(), plan.getPrice(), appliedPct, discountType, plan.getPrice() - finalPrice, finalPrice)));
                 } catch (Exception e) {
                     c.rollback();
                     throw e;
@@ -374,7 +392,8 @@ public class Main {
                 Subscription sub = null;
                 int memberId = 0;
                 try (PreparedStatement ps = c.prepareStatement(
-                        "SELECT member_id, end_date FROM subscriptions WHERE id=? AND cancelled=0")) {
+                        "SELECT member_id, end_date FROM subscriptions WHERE id=? AND cancelled=0 "
+                                + "AND member_id IN (SELECT id FROM members WHERE deleted=0)")) {
                     ps.setInt(1, subId);
                     ResultSet rs = ps.executeQuery();
                     if (rs.next()) {
@@ -601,15 +620,18 @@ public class Main {
         });
 
         // ===== DISCOUNTS: Req #12, #13, #14 =====
+        db.StudentVerifications.register(app);
+
         app.get("/api/discount", ctx -> {
             double basePrice = parseDoubleSafe(ctx.queryParam("price"), 0);
             int months = parseIntSafe(ctx.queryParam("months"), 1);
-            int age = parseIntSafe(ctx.queryParam("age"), 25);
+            DiscountService.StudentType studentType = parseStudentType(ctx.queryParam("studentType"));
+            DiscountService.VerificationStatus verification = parseVerification(ctx.queryParam("studentVerified"));
             int longPct = discountService.longTermDiscountPercent(months);
-            int stuPct = discountService.studentDiscountPercent(age);
-            int bestPct = discountService.highestDiscountPercent(months, age);
+            int stuPct = discountService.studentDiscountPercent(studentType, verification);
+            int bestPct = discountService.highestDiscountPercent(months, studentType, verification);
             double finalPrice = discountService.finalPrice(basePrice, bestPct);
-            String type = bestPct == 0 ? "None" : (stuPct >= longPct && stuPct > 0 ? "Student (<25)" : "Long-term (6+ mo)");
+            String type = bestPct == 0 ? "None" : (bestPct == stuPct ? "Student (verified)" : "Long-term (6+ mo)");
             ctx.json(Map.of("longTerm", longPct, "student", stuPct, "applied", bestPct, "type", type, "finalPrice", finalPrice));
         });
 
@@ -662,8 +684,10 @@ public class Main {
                         return;
                     }
                 }
-                Subscription sub = latestActiveSubscription(c, memberId);
-                LocalDate endDate = sub == null ? null : sub.getEndDate();
+                if (visitDate.isAfter(LocalDate.now())) {
+                    throw new IllegalArgumentException("Check-in date cannot be in the future");
+                }
+                LocalDate endDate = subscriptionEndCovering(c, memberId, visitDate);
                 int visits = 0;
                 try (PreparedStatement ps = c.prepareStatement(
                         "SELECT COUNT(*) FROM attendance WHERE member_id=? AND substr(check_in_date,1,7)=?")) {
@@ -679,7 +703,7 @@ public class Main {
                     ps.setString(2, visitDate.toString());
                     ps.executeUpdate();
                 }
-                ctx.json(Map.of("ok", true, "message", msg + " for " + m.getName() + " (monthly visits: " + (visits + 1) + "/30)"));
+                ctx.json(Map.of("ok", true, "message", msg + " (monthly visits: " + (visits + 1) + "/30)"));
             } catch (Exception e) {
                 ctx.status(400).json(Map.of("ok", false, "message", friendlyError(e)));
             }
@@ -721,58 +745,7 @@ public class Main {
             try (Connection c = Database.connect()) {
                 if (amount <= 0) throw new IllegalArgumentException("Payment amount must be greater than zero");
 
-                int memberId = 0;
-                double due = 0.0;
-                try (PreparedStatement ps = c.prepareStatement("""
-                    SELECT s.member_id, s.final_price, p.price
-                    FROM subscriptions s JOIN plans p ON s.plan_id = p.id WHERE s.id=?
-                """)) {
-                    ps.setInt(1, subscriptionId);
-                    ResultSet rs = ps.executeQuery();
-                    if (!rs.next()) throw new IllegalArgumentException("Subscription not found");
-                    memberId = rs.getInt("member_id");
-                    due = rs.getDouble("final_price") > 0 ? rs.getDouble("final_price") : rs.getDouble("price");
-                }
-                double alreadyPaid = getPaidForSubscription(c, subscriptionId);
-                double remaining = Math.max(0, due - alreadyPaid);
-
-                if (remaining == 0) {
-                    // Use PaymentService exact validation if user explicitly pays plan price, otherwise tell them it's paid
-                    throw new IllegalArgumentException("This subscription is already fully paid");
-                }
-                if (amount > remaining + 0.001) {
-                    throw new IllegalArgumentException(String.format("Amount exceeds remaining balance (%.2f JOD)", remaining));
-                }
-
-                // Store linked payment (keep PaymentService untouched)
-                if (Math.abs(amount - due) < 0.001) {
-                    paymentService.recordPayment(due, amount, date);
-                }
-                c.setAutoCommit(false);
-                try {
-                    try (PreparedStatement ps = c.prepareStatement(
-                            "INSERT INTO payments(member_id, subscription_id, amount, date, note) VALUES (?, ?, ?, ?, ?)")) {
-                        ps.setInt(1, memberId);
-                        ps.setInt(2, subscriptionId);
-                        ps.setDouble(3, amount);
-                        ps.setString(4, date.toString());
-                        ps.setString(5, note);
-                        ps.executeUpdate();
-                    }
-                    try (PreparedStatement ps = c.prepareStatement(
-                            "UPDATE subscriptions SET amount_paid = COALESCE(amount_paid, 0) + ? WHERE id=?")) {
-                        ps.setDouble(1, amount);
-                        ps.setInt(2, subscriptionId);
-                        ps.executeUpdate();
-                    }
-                    c.commit();
-                } catch (Exception e) {
-                    c.rollback();
-                    throw e;
-                } finally {
-                    c.setAutoCommit(true);
-                }
-                double newRemaining = Math.max(0, remaining - amount);
+                double newRemaining = db.PaymentStore.record(c, subscriptionId, amount, date.toString(), note);
                 ctx.json(Map.of("ok", true, "message",
                         String.format("Payment recorded: %.2f JOD | Remaining: %.2f JOD", amount, newRemaining)));
             } catch (Exception e) {
@@ -793,6 +766,12 @@ public class Main {
                     }
                 }
                 double actual = reportService.monthlyRevenue(payments, month, year);
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT COALESCE(SUM(refund_amount), 0) FROM cancellations WHERE substr(cancelled_date,1,7)=?")) {
+                    ps.setString(1, String.format("%04d-%02d", year, month));
+                    ResultSet rs = ps.executeQuery();
+                    if (rs.next()) actual -= rs.getDouble(1);
+                }
 
                 // Expected revenue: non-cancelled subscriptions whose end_date falls in requested month/year
                 double expected = 0.0;
@@ -842,6 +821,8 @@ public class Main {
         row.put("startDate", rs.getString("start_date"));
         row.put("endDate", endStr);
         row.put("cancelled", cancelled);
+        row.put("refund", rs.getDouble("refund_amount"));
+        row.put("cancellationDate", rs.getString("cancellation_date"));
         row.put("expired", expired);
         row.put("expiryAlert", alert);
         row.put("daysLeft", daysLeft);
@@ -857,8 +838,11 @@ public class Main {
     private static boolean recordLateFeeIfNew(Connection c, int memberId, int subId, String endSnapshot,
                                               int daysLate, double amount, LocalDate calcDate) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement("""
-            INSERT OR IGNORE INTO late_fees(member_id, subscription_id, end_date_snapshot, days_late, amount, paid, calculated_date)
+            INSERT INTO late_fees(member_id, subscription_id, end_date_snapshot, days_late, amount, paid, calculated_date)
             VALUES (?, ?, ?, ?, ?, 0, ?)
+            ON CONFLICT(subscription_id, end_date_snapshot) DO UPDATE
+            SET days_late=excluded.days_late, amount=excluded.amount, calculated_date=excluded.calculated_date
+            WHERE late_fees.paid=0 AND excluded.amount > late_fees.amount
         """)) {
             ps.setInt(1, memberId);
             ps.setInt(2, subId);
@@ -889,7 +873,7 @@ public class Main {
     }
 
     private static Member findMember(Connection c, int id) throws SQLException {
-        try (PreparedStatement ps = c.prepareStatement("SELECT name, age, email, phone FROM members WHERE id=?")) {
+        try (PreparedStatement ps = c.prepareStatement("SELECT name, age, email, phone FROM members WHERE id=? AND deleted=0")) {
             ps.setInt(1, id);
             ResultSet rs = ps.executeQuery();
             return rs.next() ? new Member(rs.getString("name"), rs.getInt("age"),
@@ -917,6 +901,41 @@ public class Main {
     private static boolean hasActiveSubscription(Connection c, int memberId, LocalDate today) throws SQLException {
         Subscription s = latestActiveSubscription(c, memberId);
         return s != null && !s.getEndDate().isBefore(today);
+    }
+
+    private static boolean hasHistory(Connection c, int memberId) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("""
+            SELECT EXISTS(SELECT 1 FROM subscriptions WHERE member_id=?1)
+                OR EXISTS(SELECT 1 FROM payments WHERE member_id=?1)
+                OR EXISTS(SELECT 1 FROM attendance WHERE member_id=?1)
+        """)) {
+            ps.setInt(1, memberId);
+            ResultSet rs = ps.executeQuery();
+            return rs.next() && rs.getInt(1) == 1;
+        }
+    }
+
+    private static LocalDate subscriptionEndCovering(Connection c, int memberId, LocalDate date) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT MAX(end_date) FROM subscriptions WHERE member_id=? AND cancelled=0 AND start_date<=? AND end_date>=?")) {
+            ps.setInt(1, memberId);
+            ps.setString(2, date.toString());
+            ps.setString(3, date.toString());
+            ResultSet rs = ps.executeQuery();
+            String end = rs.next() ? rs.getString(1) : null;
+            return end == null ? null : LocalDate.parse(end);
+        }
+    }
+
+    private static DiscountService.StudentType parseStudentType(Object val) {
+        String s = Objects.toString(val, "").trim();
+        return s.isEmpty() ? DiscountService.StudentType.NONE : DiscountService.StudentType.valueOf(s);
+    }
+
+    private static DiscountService.VerificationStatus parseVerification(Object val) {
+        return "true".equals(Objects.toString(val, ""))
+                ? DiscountService.VerificationStatus.VERIFIED
+                : DiscountService.VerificationStatus.PENDING;
     }
 
     private static int parseIntSafe(Object val, int fallback) {

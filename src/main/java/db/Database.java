@@ -117,6 +117,7 @@ public class Database {
             addColumnIfMissing(st, "subscriptions", "refund_amount", "REAL NOT NULL DEFAULT 0");
             addColumnIfMissing(st, "payments", "subscription_id", "INTEGER");
             addColumnIfMissing(st, "payments", "note", "TEXT DEFAULT ''");
+            addColumnIfMissing(st, "members", "deleted", "INTEGER NOT NULL DEFAULT 0");
         } catch (SQLException e) {
             throw new RuntimeException("Failed to initialize database", e);
         }
