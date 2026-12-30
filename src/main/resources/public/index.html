@@ -204,13 +204,15 @@
 <main>
     <!-- PAGE 1: DASHBOARD -->
     <section id="page-dashboard" class="page active">
+        <div id="notices"></div>
+        <div id="nMsg" class="msg"></div>
         <div class="hero"><div><h1>Gym Membership System</h1><p>Manage. Track. Grow.</p></div><div id="today"></div></div>
         <div class="grid top">
             <div class="card"><h2>Welcome Back! 👋</h2><p>Manage your gym efficiently and keep your members on track.</p><button onclick="showPage('finance')">View Reports →</button></div>
             <div class="card"><h2>⚡ Quick Actions</h2><div class="quicks"><button class="quick" onclick="showPage('members')"><span>👤</span>Register Member</button><button class="quick" onclick="showPage('plans')"><span>🏋️</span>Add Plan</button><button class="quick" onclick="showPage('subscriptions')"><span>📝</span>Enroll Member</button><button class="quick" onclick="showPage('attendance')"><span>📅</span>Record Attendance</button><button class="quick" onclick="showPage('finance')"><span>🏷️</span>Discounts / Late Fee</button></div></div>
         </div>
         <div class="grid mid">
-            <div class="card"><h2>🔔 Expiry Alerts (Req #18)</h2><div class="scroll"><table id="dashAlerts"><thead><tr><th>Member Name</th><th>Plan</th><th>Ends In</th><th>Status</th></tr></thead><tbody></tbody></table></div></div>
+            <div class="card"><h2>🔔 Expiry Alerts (Req #18)</h2><div class="scroll"><table id="dashAlerts"><thead><tr><th>Member Name</th><th>Plan</th><th>End Date</th><th>Ends In</th></tr></thead><tbody></tbody></table></div></div>
             <div class="card"><h2>👥 Members Directory</h2>
                 <div class="row"><input id="dashQ" placeholder="Search member by name..." oninput="renderDashMembers()" /><button onclick="dashQ.value='';renderDashMembers()">Show All</button></div>
                 <div class="scroll"><table id="dashMembers"><thead><tr><th>ID</th><th>Name</th><th>Age</th><th>Email</th><th>Phone</th><th>Status</th><th>Actions</th></tr></thead><tbody></tbody></table></div></div>
@@ -291,6 +293,8 @@
                 <input id="eMember" type="number" min="1" placeholder="Member ID" />
                 <input id="ePlan" type="number" min="1" placeholder="Plan ID" />
                 <input id="eStart" type="date" />
+                <label>Payment: <select id="eFreq"><option value="">Choose frequency</option><option value="ONE_TIME">One-time</option><option value="MONTHLY">Monthly</option><option value="QUARTERLY">Every 3 months</option></select></label>
+                <label>First due date: <input id="eFirstDue" type="date" /></label>
                 <button onclick="enroll()">Enroll</button>
             </div>
             <div id="sMsg" class="msg"></div>
@@ -298,7 +302,7 @@
         <div class="card">
             <h2>All Subscriptions</h2>
             <table id="sTable">
-                <thead><tr><th>ID</th><th>Member</th><th>Plan</th><th>End Date</th><th>Status</th><th>Due / Paid / Left</th><th>Actions</th></tr></thead>
+                <thead><tr><th>ID</th><th>Member</th><th>Plan</th><th>End Date</th><th>Status</th><th>Due / Paid / Left</th><th>Payment schedule</th><th>Actions</th></tr></thead>
                 <tbody></tbody>
             </table>
         </div>
@@ -387,9 +391,10 @@
         </div>
 
         <div class="card">
-            <h2>Late Fees Log (Calculated from Subscription End Date)</h2>
+            <h2>Late Fees Log (Calculated from each payment's due date)</h2>
+            <div id="lfMsg" class="msg"></div>
             <table id="lfTable">
-                <thead><tr><th>ID</th><th>Member</th><th>Sub #</th><th>Days Late</th><th>Amount (JOD)</th><th>Status</th><th>Action</th></tr></thead>
+                <thead><tr><th>ID</th><th>Member</th><th>Sub #</th><th>Due date</th><th>Days Late</th><th>Fee (JOD)</th><th>Paid</th><th>Status</th><th>Action</th></tr></thead>
                 <tbody></tbody>
             </table>
         </div>
@@ -412,6 +417,9 @@
     // Local date (toISOString is UTC and gives yesterday just after midnight in Jordan)
     const todayStr = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     eStart.value = todayStr;
+    eFirstDue.value = todayStr;
+    eStart.addEventListener("change", () => eFirstDue.value = eStart.value);
+    payDate.max = todayStr;
     attDate.value = todayStr;
     payDate.value = todayStr;
     attFrom.value = todayStr.slice(0, 4) + "-01-01";
@@ -453,14 +461,72 @@
     };
 
     async function callApi(url, method, payload, msgId) {
-        const res = await fetch(url, {
-            method,
-            headers: payload ? { "Content-Type": "application/json" } : {},
-            body: payload ? JSON.stringify(payload) : undefined
-        });
-        const data = await res.json();
+        let res, data;
+        try {
+            res = await fetch(url, {
+                method,
+                headers: payload ? { "Content-Type": "application/json" } : {},
+                body: payload ? JSON.stringify(payload) : undefined
+            });
+            data = await res.json();
+        } catch (e) {
+            setMsg(msgId, "Request failed: could not reach the server or read its reply.", false);
+            return false;
+        }
         setMsg(msgId, data.message, res.ok);
-        if (res.ok) await loadAll();
+        if (res.ok) {
+            try { await loadAll(); }
+            catch (e) { setMsg(msgId, data.message + " (saved, but the page could not refresh: reload it)", false); }
+        }
+        return res.ok;
+    }
+
+    const payBadge = st => ({
+        PAID: `<span class="badge active">Paid</span>`,
+        PARTIALLY_PAID: `<span class="badge alert">Partially paid</span>`,
+        UNPAID: `<span class="badge cancelled">Unpaid</span>`,
+        OVERDUE: `<span class="badge expired">Overdue</span>`
+    }[st]);
+    const freqName = {ONE_TIME:"One-time", MONTHLY:"Monthly", QUARTERLY:"Every 3 months"};
+
+    async function payFee(id, button) {
+        button.disabled = true;
+        if (!await callApi(`/api/late-fees/${id}/pay`, "POST", {}, "lfMsg")) button.disabled = false;
+    }
+
+    function openModal(title, html) {
+        mdTitle.textContent = title;
+        mdBody.innerHTML = html;
+        memberModal.classList.add("open");
+    }
+
+    async function showSchedule(id) {
+        const rows = await (await fetch(`/api/subscriptions/${id}/schedule`)).json();
+        openModal(`Payment schedule, subscription #${id}`, `<div class="scroll"><table>
+            <tr><th>#</th><th>Due date</th><th>Amount</th><th>Paid</th><th>Left</th><th>Status</th><th>Days late</th><th>Late fee</th></tr>
+            ${rows.map(r => `<tr><td>${r.seq}</td><td>${r.dueDate}</td><td>${r.amount.toFixed(2)}</td><td>${r.paid.toFixed(2)}</td>
+                <td>${r.remaining.toFixed(2)}</td><td>${payBadge(r.status)}</td><td>${r.daysLate}</td><td>${r.lateFee.toFixed(2)}</td></tr>`).join("")}</table></div>`);
+    }
+
+    function setSchedule(id) {
+        openModal(`Set payment schedule, subscription #${id}`, `<div class="row">
+            <select id="sFreq"><option value="">Choose frequency</option><option value="ONE_TIME">One-time</option><option value="MONTHLY">Monthly</option><option value="QUARTERLY">Every 3 months</option></select>
+            <label>First due date: <input id="sFirstDue" type="date" value="${todayStr}" /></label>
+            <button onclick="saveSchedule(${id})">Save</button></div><div id="schMsg" class="msg"></div>`);
+    }
+    const saveSchedule = id => callApi(`/api/subscriptions/${id}/schedule`, "POST", {frequency:sFreq.value, firstDueDate:sFirstDue.value}, "schMsg");
+
+    async function loadNotices() {
+        const list = await (await fetch("/api/notifications")).json();
+        notices.innerHTML = list.map(n => {
+            const ended = n.daysLeft < 0;
+            const when = ended ? `${-n.daysLeft} day(s) ago` : n.daysLeft === 0 ? "today" : `in ${n.daysLeft} day(s)`;
+            const owed = dashSubs.find(s => s.id === n.subscriptionId)?.remaining ?? 0;
+            return `<div class="card" style="border-left:6px solid var(--${ended ? "danger" : "warning"})" role="alert">
+            🔔 <b>${esc(n.memberName)}</b> (#${n.memberId}): subscription #${n.subscriptionId} ${ended ? "<b>has ended</b>, on" : "ends on"} <b>${n.endDate}</b> (${when}).
+            ${owed > 0 ? `Still owes <b>${owed.toFixed(2)} JOD</b>.` : ""}
+            <button class="small secondary" onclick="callApi('/api/notifications/${n.subscriptionId}/dismiss','POST',{},'nMsg')">Dismiss</button></div>`;
+        }).join("");
     }
 
     function statusBadge(s) {
@@ -506,13 +572,14 @@
             <td>${s.id}</td><td>${esc(s.memberName)} (#${s.memberId})</td>
             <td>${esc(s.planName)}${s.discountPercent>0?` <span class="badge alert">-${s.discountPercent}%</span>`:""}</td>
             <td>${s.endDate}</td><td>${statusBadge(s)}</td>
-            <td>${s.finalPrice.toFixed(2)} / ${s.paid.toFixed(2)} / <b>${s.remaining.toFixed(2)}</b><br>${s.cancelled ? `Refund: <b>${s.refund.toFixed(2)}</b> on ${s.cancellationDate ?? "—"}` : s.remaining <= 0 ? `<span class="badge active">Paid</span>` : s.paid > 0 ? `<span class="badge alert">Partially paid</span>` : `<span class="badge expired">Unpaid</span>`}</td>
+            <td>${s.finalPrice.toFixed(2)} / ${s.paid.toFixed(2)} / <b>${s.remaining.toFixed(2)}</b><br>${s.cancelled ? `Refund: <b>${s.refund.toFixed(2)}</b> on ${s.cancellationDate ?? "—"}` : s.remaining <= 0 ? payBadge("PAID") : payBadge(s.paymentStatus)}</td>
+            <td>${s.frequency ? `${freqName[s.frequency]}<br>${s.nextDueDate ? "Next due: " + s.nextDueDate : ""}${s.overdueAmount > 0 ? `<br><b style="color:var(--danger)">Overdue: ${s.overdueAmount.toFixed(2)}</b>` : ""}<br><button class="small secondary" onclick="showSchedule(${s.id})">View</button>`
+              : s.cancelled ? "—" : `Not set<br><button class="small secondary" onclick="setSchedule(${s.id})">Set schedule</button>`}</td>
             <td>
               ${!s.cancelled ? `<button class="small" onclick="renewSub(${s.id})">+3m</button>
-              <button class="small secondary" onclick="callApi('/api/subscriptions/${s.id}/late-fee','POST',{},'sMsg')">Late Fee</button>
               <button class="small danger" onclick="cancelSub(${s.id})">Cancel</button>` : "—"}
             </td></tr>`).join("")
-            : `<tr><td colspan="7" style="color:#777D78;">No subscriptions yet.</td></tr>`;
+            : `<tr><td colspan="8" style="color:#777D78;">No subscriptions yet.</td></tr>`;
 
         const payments = await (await fetch("/api/payments")).json();
         document.querySelector("#payTable tbody").innerHTML = payments.length
@@ -521,27 +588,32 @@
 
         const lateFees = await (await fetch("/api/late-fees")).json();
         document.querySelector("#lfTable tbody").innerHTML = lateFees.length
-            ? lateFees.map(f => `<tr><td>${f.id}</td><td>${esc(f.memberName)}</td><td>${f.subscriptionId}</td><td>${f.daysLate}</td><td>${f.amount.toFixed(2)}</td>
-            <td>${f.paid?`<span class="badge active">Paid</span>`:`<span class="badge expired">Unpaid</span>`}</td>
-            <td>${!f.paid?`<button class="small" onclick="callApi('/api/late-fees/${f.id}/pay','POST',{},'payMsg')">Mark Paid</button>`:"—"}</td></tr>`).join("")
-            : `<tr><td colspan="7" style="color:#777D78;">No late fees recorded.</td></tr>`;
+            ? lateFees.map(f => `<tr><td>${f.id}</td><td>${esc(f.memberName)}</td><td>${f.subscriptionId}</td>
+            <td>${f.dueDate}${f.installment ? ` (#${f.installment})` : " (end date, old record)"}</td>
+            <td>${f.daysLate}</td><td>${f.amount.toFixed(2)}</td><td>${f.paidAmount.toFixed(2)}</td><td>${payBadge(f.status)}</td>
+            <td>${!f.paid?`<button class="small" onclick="payFee(${f.id}, this)">Mark Paid (${f.outstanding.toFixed(2)})</button>`:"—"}</td></tr>`).join("")
+            : `<tr><td colspan="9" style="color:#777D78;">No late fees recorded.</td></tr>`;
 
         // Dashboard KPIs
         const activeOnly = subs.filter(s => !s.cancelled && !s.expired);
         const alertSubs = subs.filter(s => s.expiryAlert);
+        // Ended and not replaced by a later subscription, one per member
+        const endedSubs = subs.filter(s => s.expired && !subs.some(o => o.memberId === s.memberId && !o.cancelled && o.endDate > s.endDate));
         const expiredSubs = subs.filter(s => s.expired);
         kpiMembers.textContent = members.length;
         kpiActive.textContent = activeOnly.length;
         kpiAlerts.textContent = alertSubs.length;
         kpiExpired.textContent = expiredSubs.length;
 
-        document.querySelector("#dashAlerts tbody").innerHTML = alertSubs.length
-            ? alertSubs.map(s => `<tr><td>${esc(s.memberName)}</td><td>${esc(s.planName)}</td><td><span class="badge alert">${s.daysLeft} days</span></td><td>Soon</td></tr>`).join("")
-            : `<tr><td colspan="4">No subscriptions expiring within 7 days.</td></tr>`;
+        const tableSubs = alertSubs.concat(endedSubs);
+        document.querySelector("#dashAlerts tbody").innerHTML = tableSubs.length
+            ? tableSubs.map(s => `<tr><td>${esc(s.memberName)}</td><td>${esc(s.planName)}</td><td>${s.endDate}</td><td>${s.expired ? `<span class="badge expired">Ended ${-s.daysLeft}d ago</span>` : `<span class="badge alert">${s.daysLeft} days</span>`}</td></tr>`).join("")
+            : `<tr><td colspan="4">No subscriptions ended or expiring within 7 days.</td></tr>`;
         dashSubs = subs;
         paySubId.innerHTML = '<option value="">Choose a subscription</option>' + subs.filter(s => !s.cancelled && s.remaining > 0)
             .map(s => `<option value="${s.id}">#${s.id} ${esc(s.memberName)}, ${esc(s.planName)}: ${s.remaining.toFixed(2)} JOD left</option>`).join("");
         await loadProofs();
+        await loadNotices();
 
         const rev = await (await fetch(`/api/revenue?month=${now.getMonth()+1}&year=${now.getFullYear()}`)).json();
         if (rev.ok) {
@@ -563,6 +635,9 @@
         <h3>Payments (${d.payments.length})</h3>
         <table><tr><th>ID</th><th>Sub #</th><th>Amount</th><th>Date</th><th>Note</th></tr>
           ${d.payments.map(p=>`<tr><td>${p.id}</td><td>${p.subscriptionId??"—"}</td><td>${p.amount.toFixed(2)}</td><td>${p.date}</td><td>${esc(p.note)}</td></tr>`).join("")}</table>
+        <h3>Late fees (${d.lateFees.length})</h3>
+        <table><tr><th>Sub #</th><th>Due date</th><th>Days late</th><th>Fee</th><th>Outstanding</th><th>Status</th></tr>
+          ${d.lateFees.map(f=>`<tr><td>${f.subscriptionId}</td><td>${f.dueDate}</td><td>${f.daysLate}</td><td>${f.amount.toFixed(2)}</td><td>${f.outstanding.toFixed(2)}</td><td>${payBadge(f.status)}</td></tr>`).join("")}</table>
         <h3>Attendance (${d.attendance.length} visits)</h3>
         <p>${d.attendance.join(", ") || "No visits yet."}</p>
         <h3>Cancellations &amp; Refunds (${d.cancellations.length})</h3>
@@ -582,7 +657,7 @@
         if (name !== null && age !== null && email !== null && phone !== null) callApi(`/api/members/${id}`,"PUT",{name,age,email,phone},"mMsg");
     };
     const addPlan = () => callApi("/api/plans","POST",{name:pName.value,price:pPrice.value,durationMonths:pDur.value},"pMsg");
-    const enroll = () => callApi("/api/enroll","POST",{memberId:eMember.value,planId:ePlan.value,startDate:eStart.value},"sMsg");
+    const enroll = () => callApi("/api/enroll","POST",{memberId:eMember.value,planId:ePlan.value,startDate:eStart.value,frequency:eFreq.value,firstDueDate:eFirstDue.value},"sMsg");
     const renewSub = (id) => callApi(`/api/subscriptions/${id}/renew`,"POST",{months:3},"sMsg");
     const cancelSub = (id) => { if (confirm("Cancel this subscription?")) callApi(`/api/subscriptions/${id}/cancel`,"POST",{date:todayStr},"sMsg"); };
     const checkIn = () => callApi("/api/attendance","POST",{memberId:attMember.value,date:attDate.value},"aMsg");

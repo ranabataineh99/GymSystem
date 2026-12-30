@@ -12,12 +12,22 @@ public class Database {
         Connection conn = DriverManager.getConnection(URL);
         try (Statement st = conn.createStatement()) {
             st.execute("PRAGMA foreign_keys = ON");
+            st.execute("PRAGMA busy_timeout = 5000");
         }
         return conn;
     }
 
     public static void init() {
-        try (Connection conn = connect(); Statement st = conn.createStatement()) {
+        try (Connection conn = connect()) {
+            init(conn);
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to initialize database", e);
+        }
+    }
+
+    /** Creates missing tables and columns; existing rows are kept. */
+    public static void init(Connection conn) throws SQLException {
+        try (Statement st = conn.createStatement()) {
             st.execute("""
                 CREATE TABLE IF NOT EXISTS members (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -118,8 +128,31 @@ public class Database {
             addColumnIfMissing(st, "payments", "subscription_id", "INTEGER");
             addColumnIfMissing(st, "payments", "note", "TEXT DEFAULT ''");
             addColumnIfMissing(st, "members", "deleted", "INTEGER NOT NULL DEFAULT 0");
-        } catch (SQLException e) {
-            throw new RuntimeException("Failed to initialize database", e);
+
+            // Payment schedules. Old subscriptions keep NULL (no schedule, no retroactive fees).
+            addColumnIfMissing(st, "subscriptions", "payment_frequency", "TEXT");
+            addColumnIfMissing(st, "subscriptions", "first_due_date", "TEXT");
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS installments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    subscription_id INTEGER NOT NULL,
+                    seq INTEGER NOT NULL,
+                    due_date TEXT NOT NULL,
+                    amount REAL NOT NULL,
+                    FOREIGN KEY (subscription_id) REFERENCES subscriptions(id),
+                    UNIQUE(subscription_id, seq)
+                )
+            """);
+            addColumnIfMissing(st, "late_fees", "installment_seq", "INTEGER");
+            addColumnIfMissing(st, "late_fees", "paid_amount", "REAL NOT NULL DEFAULT 0");
+            st.execute("UPDATE late_fees SET paid_amount = amount WHERE paid = 1 AND paid_amount = 0");
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS notification_dismissals (
+                    subscription_id INTEGER NOT NULL,
+                    end_date TEXT NOT NULL,
+                    PRIMARY KEY (subscription_id, end_date)
+                )
+            """);
         }
     }
 
