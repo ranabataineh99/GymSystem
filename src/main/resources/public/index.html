@@ -10,10 +10,13 @@
             --bg-sidebar: #111A19;
             --accent: #FF6E1F;
             --accent-hover: #E55A0E;
-            --card-bg: #FFFDF2;
-            --card-border: #EAE3C2;
-            --text-main: #111A19;
-            --text-muted: #727A6E;
+            --card-bg: #FFFFFF;
+            --card-border: #E8E5D8;
+            --text-main: #202725;
+            --text-muted: #777D78;
+            --success: #2E8B57;
+            --warning: #E5A000;
+            --danger: #D64545;
             --table-head: #F5F0D2;
         }
 
@@ -74,7 +77,7 @@
         }
         aside a.active {
             background: var(--accent);
-            color: #FFFDF2;
+            color: #FFFFFF;
             font-weight: 600;
             box-shadow: 0 3px 10px rgba(255, 110, 31, 0.35);
         }
@@ -99,9 +102,9 @@
             box-shadow: 0 2px 8px rgba(17, 26, 25, 0.05);
             border-left: 4px solid var(--accent);
         }
-        .kpi.ok { border-left-color: #2E7D32; }
+        .kpi.ok { border-left-color: #2E8B57; }
         .kpi.warn { border-left-color: var(--accent); }
-        .kpi.err { border-left-color: #C62828; }
+        .kpi.err { border-left-color: #D64545; }
         .kpi .label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.4px; font-weight: 600; }
         .kpi .value { font-size: 24px; font-weight: 700; color: var(--text-main); margin-top: 6px; }
 
@@ -134,7 +137,7 @@
         button {
             padding: 8px 14px;
             background: var(--accent);
-            color: #FFFDF2;
+            color: #FFFFFF;
             border: none;
             border-radius: 8px;
             font-size: 13px;
@@ -143,10 +146,10 @@
             transition: 0.15s;
         }
         button:hover { background: var(--accent-hover); }
-        button.secondary { background: #EFE9CC; color: var(--text-main); border: 1px solid var(--card-border); }
-        button.secondary:hover { background: #E5DEC0; }
-        button.danger { background: #C62828; color: #fff; }
-        button.danger:hover { background: #A31F1F; }
+        button.secondary { background: #FFFFFF; color: var(--text-main); border: 1px solid var(--card-border); }
+        button.secondary:hover { background: #E8E5D8; }
+        button.danger { background: #D64545; color: #fff; }
+        button.danger:hover { background: #B93636; }
         button.small { padding: 5px 10px; font-size: 12px; }
 
         table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
@@ -154,7 +157,7 @@
         th { background: var(--table-head); color: var(--text-main); font-weight: 600; }
         tbody tr:hover { background: rgba(255, 110, 31, 0.04); }
         .msg { font-size: 13px; margin-top: 6px; min-height: 18px; font-weight: 600; }
-        .ok { color: #2E7D32; } .err { color: #C62828; }
+        .ok { color: #2E8B57; } .err { color: #D64545; }
         .badge { padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; display: inline-block; }
         .badge.active { background: #DCFCE7; color: #166534; }
         .badge.alert { background: #FFE6D5; color: #B84200; }
@@ -176,6 +179,15 @@
             color: var(--text-main);
         }
         .modal h3 { margin: 16px 0 6px; font-size: 14px; color: var(--text-main); }
+    .hero { display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; margin-bottom:20px; }
+        .hero h1 { font-size:36px; margin:0; } .hero p { margin:6px 0; padding-bottom:10px; border-bottom:3px solid var(--accent); display:inline-block; }
+        .grid { display:grid; gap:14px; margin-bottom:14px; } .grid > *, main { min-width:0; } .grid .card { margin:0; }
+        .top { grid-template-columns:2fr 3fr; } .mid { grid-template-columns:2fr 3fr; }
+        .quicks { display:grid; grid-template-columns:repeat(auto-fit,minmax(90px,1fr)); gap:10px; }
+        button.quick, button.quick:hover { background:var(--card-bg); color:var(--text-main); border:1px solid var(--card-border); padding:14px 6px; }
+        button.quick:hover { border-color:var(--accent); } .quick span { display:block; font-size:28px; margin-bottom:6px; }
+        .scroll { overflow-x:auto; }
+        @media (max-width:1100px) { .top, .mid { grid-template-columns:1fr; } }
     </style>
 </head>
 <body>
@@ -192,23 +204,19 @@
 <main>
     <!-- PAGE 1: DASHBOARD -->
     <section id="page-dashboard" class="page active">
-        <h1>Dashboard</h1>
-        <p class="subtitle">Live unified status, expiry alerts, and monthly revenue summary</p>
-        <div class="kpi-grid">
-            <div class="kpi"><div class="label">Total Members</div><div id="kpiMembers" class="value">0</div></div>
-            <div class="kpi ok"><div class="label">Active Subscriptions</div><div id="kpiActive" class="value">0</div></div>
-            <div class="kpi warn"><div class="label">Expiring (≤7 days)</div><div id="kpiAlerts" class="value">0</div></div>
-            <div class="kpi err"><div class="label">Expired</div><div id="kpiExpired" class="value">0</div></div>
-            <div class="kpi ok"><div class="label">Actual Revenue (This Mo)</div><div id="kpiActual" class="value">0.00</div></div>
-            <div class="kpi"><div class="label">Expected Revenue (This Mo)</div><div id="kpiExpected" class="value">0.00</div></div>
+        <div class="hero"><div><h1>Gym Membership System</h1><p>Manage. Track. Grow.</p></div><div id="today"></div></div>
+        <div class="grid top">
+            <div class="card"><h2>Welcome Back! 👋</h2><p>Manage your gym efficiently and keep your members on track.</p><button onclick="showPage('finance')">View Reports →</button></div>
+            <div class="card"><h2>⚡ Quick Actions</h2><div class="quicks"><button class="quick" onclick="showPage('members')"><span>👤</span>Register Member</button><button class="quick" onclick="showPage('plans')"><span>🏋️</span>Add Plan</button><button class="quick" onclick="showPage('subscriptions')"><span>📝</span>Enroll Member</button><button class="quick" onclick="showPage('attendance')"><span>📅</span>Record Attendance</button><button class="quick" onclick="showPage('finance')"><span>🏷️</span>Discounts / Late Fee</button></div></div>
         </div>
-        <div class="card">
-            <h2>Expiry Alerts (Req #18)</h2>
-            <table id="dashAlerts">
-                <thead><tr><th>Member</th><th>Plan</th><th>End Date</th><th>Days Left</th></tr></thead>
-                <tbody></tbody>
-            </table>
+        <div class="grid mid">
+            <div class="card"><h2>🔔 Expiry Alerts (Req #18)</h2><div class="scroll"><table id="dashAlerts"><thead><tr><th>Member Name</th><th>Plan</th><th>Ends In</th><th>Status</th></tr></thead><tbody></tbody></table></div></div>
+            <div class="card"><h2>👥 Members Directory</h2>
+                <div class="row"><input id="dashQ" placeholder="Search member by name..." oninput="renderDashMembers()" /><button onclick="dashQ.value='';renderDashMembers()">Show All</button></div>
+                <div class="scroll"><table id="dashMembers"><thead><tr><th>ID</th><th>Name</th><th>Age</th><th>Email</th><th>Phone</th><th>Status</th><th>Actions</th></tr></thead><tbody></tbody></table></div></div>
         </div>
+        <div class="card"><h2>🛡️ Student Verification Requests</h2><div id="vrMsg" class="msg"></div>
+            <div class="scroll"><table><thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Student Type</th><th>Proof</th><th>Status</th><th>Submitted (UTC)</th><th>Rejection reason</th><th>Actions</th></tr></thead><tbody id="vRows"></tbody></table></div></div>
     </section>
 
     <!-- PAGE 2: MEMBERS -->
@@ -268,6 +276,16 @@
         <h1>Subscriptions</h1>
         <p class="subtitle">Enroll with automatic discount, unified Expired/Active status, renew, late fee, cancel &amp; refund (Req #7–#10, #12–#15, #18)</p>
         <div class="card">
+            <h2>Student verification</h2>
+            <div class="row">
+                <input id="vMember" type="number" min="1" placeholder="Member ID" />
+                <select id="vType"><option value="UNIVERSITY">University</option><option value="TAWJIHI">Tawjihi</option></select>
+                <input id="vFile" type="file" accept=".pdf,.jpg,.jpeg,.png" />
+                <button onclick="sendProof()">Send for review</button>
+            </div>
+            <div id="vMsg" class="msg"></div>
+        </div>
+        <div class="card">
             <h2>Enroll Member in Plan</h2>
             <div class="row">
                 <input id="eMember" type="number" min="1" placeholder="Member ID" />
@@ -319,10 +337,18 @@
         <h1>Finance, Late Fees &amp; Revenue</h1>
         <p class="subtitle">Linked payments, late fee tracking, discounts, and Actual vs Expected revenue (Req #11–#15 &amp; #20)</p>
         <div class="two-col">
-            <div class="card">
+            <div class="kpi-grid">
+            <div class="kpi"><div class="label">Total Members</div><div id="kpiMembers" class="value">0</div></div>
+            <div class="kpi ok"><div class="label">Active Subscriptions</div><div id="kpiActive" class="value">0</div></div>
+            <div class="kpi warn"><div class="label">Expiring (≤7 days)</div><div id="kpiAlerts" class="value">0</div></div>
+            <div class="kpi err"><div class="label">Expired</div><div id="kpiExpired" class="value">0</div></div>
+            <div class="kpi ok"><div class="label">Actual Revenue (This Mo)</div><div id="kpiActual" class="value">0.00</div></div>
+            <div class="kpi"><div class="label">Expected Revenue (This Mo)</div><div id="kpiExpected" class="value">0.00</div></div>
+        </div>
+        <div class="card">
                 <h2>Record Payment (Linked to Subscription)</h2>
                 <div class="row">
-                    <input id="paySubId" type="number" min="1" placeholder="Subscription ID" />
+                    <select id="paySubId"></select>
                     <input id="payAmt" type="number" min="0.01" step="0.01" placeholder="Amount (JOD)" />
                     <input id="payDate" type="date" />
                     <button onclick="recordPayment()">Record Payment</button>
@@ -345,7 +371,8 @@
             <div class="row">
                 <input id="dPrice" type="number" min="0" step="0.01" value="100" placeholder="Base Price" />
                 <input id="dMonths" type="number" min="1" max="12" value="6" placeholder="Months" />
-                <input id="dAge" type="number" min="16" max="70" value="22" placeholder="Age" />
+                <select id="dStudent"><option value="">Not a student</option><option value="UNIVERSITY">University</option><option value="TAWJIHI">Tawjihi</option></select>
+                <label><input id="dVerified" type="checkbox" /> Verified</label>
                 <button onclick="calcDiscount()">Preview Discount</button>
             </div>
             <div id="dMsg" class="msg"></div>
@@ -381,8 +408,9 @@
 </div>
 
 <script>
-    const todayStr = new Date().toISOString().slice(0, 10);
     const now = new Date();
+    // Local date (toISOString is UTC and gives yesterday just after midnight in Jordan)
+    const todayStr = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     eStart.value = todayStr;
     attDate.value = todayStr;
     payDate.value = todayStr;
@@ -399,6 +427,24 @@
         window.location.hash = name;
     }
     document.querySelectorAll("aside a").forEach(a => a.addEventListener("click", e => { e.preventDefault(); showPage(a.dataset.page); }));
+
+    // Escape user-entered text before putting it into innerHTML
+    const esc = v => String(v ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+    let memberList = [], dashSubs = [], proofs = [];
+    today.textContent = "📅 " + now.toLocaleDateString("en-US", {month:"short", day:"numeric", year:"numeric"});
+
+    function renderDashMembers() {
+        const q = dashQ.value.trim().toLowerCase();
+        document.querySelector("#dashMembers tbody").innerHTML = memberList.filter(m => m.name.toLowerCase().includes(q)).map(m => {
+            const active = dashSubs.some(s => s.memberId === m.id && !s.cancelled && !s.expired);
+            const pending = proofs.some(r => r.memberId === m.id && r.status === "PENDING");
+            const state = pending ? ["alert","Pending"] : active ? ["active","Active"] : ["cancelled","Inactive"];
+            return `<tr><td>${m.id}</td><td>${esc(m.name)}</td><td>${m.age}</td><td>${esc(m.email)}</td><td>${esc(m.phone)}</td>
+                <td><span class="badge ${state[0]}">${state[1]}</span></td>
+                <td><button class="small secondary" onclick="showPage('members');editMember(${m.id})">Edit</button>
+                <button class="small danger" onclick="showPage('members');if(confirm('Delete this member?'))callApi('/api/members/${m.id}','DELETE',null,'mMsg')">Delete</button></td></tr>`;
+        }).join("") || `<tr><td colspan="7">No members found.</td></tr>`;
+    }
 
     const setMsg = (id, text, ok) => {
         const el = document.getElementById(id);
@@ -429,11 +475,12 @@
         const data = await res.json();
         if (!res.ok) { setMsg("mMsg", data.message, false); return []; }
         document.querySelector("#mTable tbody").innerHTML = data.length
-            ? data.map(m => `<tr><td>${m.id}</td><td>${m.name}</td><td>${m.age}</td><td>${m.email}</td><td>${m.phone}</td>
+            ? data.map(m => `<tr><td>${m.id}</td><td>${esc(m.name)}</td><td>${m.age}</td><td>${esc(m.email)}</td><td>${esc(m.phone)}</td>
             <td><button class="small secondary" onclick="openDetails(${m.id})">Details</button>
-                <button class="small" onclick="editMember(${m.id},'${m.name.replace(/'/g,"\\'")}',${m.age})">Edit</button>
+                <button class="small" onclick="editMember(${m.id})">Edit</button>
                 <button class="small danger" onclick="if(confirm('Delete this member?'))callApi('/api/members/${m.id}','DELETE',null,'mMsg')">Delete</button></td></tr>`).join("")
-            : `<tr><td colspan="6" style="color:#727A6E;">No members found.</td></tr>`;
+            : `<tr><td colspan="6" style="color:#777D78;">No members found.</td></tr>`;
+        memberList = data;
         return data;
     }
 
@@ -442,42 +489,42 @@
         const d = await res.json();
         attCount.textContent = `Total visits in range: ${d.count}`;
         document.querySelector("#attTable tbody").innerHTML = d.records.length
-            ? d.records.map(r => `<tr><td>${r.id}</td><td>${r.memberName} (#${r.memberId})</td><td>${r.date}</td></tr>`).join("")
-            : `<tr><td colspan="3" style="color:#727A6E;">No attendance records in this date range.</td></tr>`;
+            ? d.records.map(r => `<tr><td>${r.id}</td><td>${esc(r.memberName)} (#${r.memberId})</td><td>${r.date}</td></tr>`).join("")
+            : `<tr><td colspan="3" style="color:#777D78;">No attendance records in this date range.</td></tr>`;
     }
 
     async function loadAll() {
         const members = await loadMembers();
         const plans = await (await fetch("/api/plans")).json();
         document.querySelector("#pTable tbody").innerHTML = plans.length
-            ? plans.map(p => `<tr><td>${p.id}</td><td>${p.name}</td><td>${p.price.toFixed(2)}</td><td>${p.durationMonths}</td></tr>`).join("")
-            : `<tr><td colspan="4" style="color:#727A6E;">No plans added yet.</td></tr>`;
+            ? plans.map(p => `<tr><td>${p.id}</td><td>${esc(p.name)}</td><td>${p.price.toFixed(2)}</td><td>${p.durationMonths}</td></tr>`).join("")
+            : `<tr><td colspan="4" style="color:#777D78;">No plans added yet.</td></tr>`;
 
         const subs = await (await fetch("/api/subscriptions")).json();
         document.querySelector("#sTable tbody").innerHTML = subs.length
             ? subs.map(s => `<tr>
-            <td>${s.id}</td><td>${s.memberName} (#${s.memberId})</td>
-            <td>${s.planName}${s.discountPercent>0?` <span class="badge alert">-${s.discountPercent}%</span>`:""}</td>
+            <td>${s.id}</td><td>${esc(s.memberName)} (#${s.memberId})</td>
+            <td>${esc(s.planName)}${s.discountPercent>0?` <span class="badge alert">-${s.discountPercent}%</span>`:""}</td>
             <td>${s.endDate}</td><td>${statusBadge(s)}</td>
-            <td>${s.finalPrice.toFixed(2)} / ${s.paid.toFixed(2)} / <b>${s.remaining.toFixed(2)}</b></td>
+            <td>${s.finalPrice.toFixed(2)} / ${s.paid.toFixed(2)} / <b>${s.remaining.toFixed(2)}</b><br>${s.cancelled ? `Refund: <b>${s.refund.toFixed(2)}</b> on ${s.cancellationDate ?? "—"}` : s.remaining <= 0 ? `<span class="badge active">Paid</span>` : s.paid > 0 ? `<span class="badge alert">Partially paid</span>` : `<span class="badge expired">Unpaid</span>`}</td>
             <td>
               ${!s.cancelled ? `<button class="small" onclick="renewSub(${s.id})">+3m</button>
               <button class="small secondary" onclick="callApi('/api/subscriptions/${s.id}/late-fee','POST',{},'sMsg')">Late Fee</button>
               <button class="small danger" onclick="cancelSub(${s.id})">Cancel</button>` : "—"}
             </td></tr>`).join("")
-            : `<tr><td colspan="7" style="color:#727A6E;">No subscriptions yet.</td></tr>`;
+            : `<tr><td colspan="7" style="color:#777D78;">No subscriptions yet.</td></tr>`;
 
         const payments = await (await fetch("/api/payments")).json();
         document.querySelector("#payTable tbody").innerHTML = payments.length
-            ? payments.map(p => `<tr><td>${p.id}</td><td>${p.memberName}</td><td>${p.subscriptionId??"—"}</td><td>${p.amount.toFixed(2)}</td><td>${p.date}</td><td>${p.note}</td></tr>`).join("")
-            : `<tr><td colspan="6" style="color:#727A6E;">No payments recorded yet.</td></tr>`;
+            ? payments.map(p => `<tr><td>${p.id}</td><td>${esc(p.memberName)}</td><td>${p.subscriptionId??"—"}</td><td>${p.amount.toFixed(2)}</td><td>${p.date}</td><td>${esc(p.note)}</td></tr>`).join("")
+            : `<tr><td colspan="6" style="color:#777D78;">No payments recorded yet.</td></tr>`;
 
         const lateFees = await (await fetch("/api/late-fees")).json();
         document.querySelector("#lfTable tbody").innerHTML = lateFees.length
-            ? lateFees.map(f => `<tr><td>${f.id}</td><td>${f.memberName}</td><td>${f.subscriptionId}</td><td>${f.daysLate}</td><td>${f.amount.toFixed(2)}</td>
+            ? lateFees.map(f => `<tr><td>${f.id}</td><td>${esc(f.memberName)}</td><td>${f.subscriptionId}</td><td>${f.daysLate}</td><td>${f.amount.toFixed(2)}</td>
             <td>${f.paid?`<span class="badge active">Paid</span>`:`<span class="badge expired">Unpaid</span>`}</td>
             <td>${!f.paid?`<button class="small" onclick="callApi('/api/late-fees/${f.id}/pay','POST',{},'payMsg')">Mark Paid</button>`:"—"}</td></tr>`).join("")
-            : `<tr><td colspan="7" style="color:#727A6E;">No late fees recorded.</td></tr>`;
+            : `<tr><td colspan="7" style="color:#777D78;">No late fees recorded.</td></tr>`;
 
         // Dashboard KPIs
         const activeOnly = subs.filter(s => !s.cancelled && !s.expired);
@@ -489,8 +536,12 @@
         kpiExpired.textContent = expiredSubs.length;
 
         document.querySelector("#dashAlerts tbody").innerHTML = alertSubs.length
-            ? alertSubs.map(s => `<tr><td>${s.memberName}</td><td>${s.planName}</td><td>${s.endDate}</td><td><span class="badge alert">${s.daysLeft} days</span></td></tr>`).join("")
-            : `<tr><td colspan="4" style="color:#727A6E;">No subscriptions expiring within 7 days.</td></tr>`;
+            ? alertSubs.map(s => `<tr><td>${esc(s.memberName)}</td><td>${esc(s.planName)}</td><td><span class="badge alert">${s.daysLeft} days</span></td><td>Soon</td></tr>`).join("")
+            : `<tr><td colspan="4">No subscriptions expiring within 7 days.</td></tr>`;
+        dashSubs = subs;
+        paySubId.innerHTML = '<option value="">Choose a subscription</option>' + subs.filter(s => !s.cancelled && s.remaining > 0)
+            .map(s => `<option value="${s.id}">#${s.id} ${esc(s.memberName)}, ${esc(s.planName)}: ${s.remaining.toFixed(2)} JOD left</option>`).join("");
+        await loadProofs();
 
         const rev = await (await fetch(`/api/revenue?month=${now.getMonth()+1}&year=${now.getFullYear()}`)).json();
         if (rev.ok) {
@@ -504,30 +555,31 @@
         const d = await (await fetch(`/api/members/${id}/details`)).json();
         mdTitle.textContent = `${d.member.name} (#${d.member.id})`;
         mdBody.innerHTML = `
-        <p style="color:#727A6E;">Age: <b>${d.member.age}</b> | Email: <b>${d.member.email||"—"}</b> | Phone: <b>${d.member.phone||"—"}</b></p>
+        <p style="color:#777D78;">Age: <b>${d.member.age}</b> | Email: <b>${esc(d.member.email||"—")}</b> | Phone: <b>${esc(d.member.phone||"—")}</b></p>
         <p>Total Due: <b>${d.totalDue.toFixed(2)} JOD</b> | Paid: <b>${d.totalPaid.toFixed(2)} JOD</b> | Remaining: <b>${d.remaining.toFixed(2)} JOD</b> | Unpaid Late Fees: <b>${d.unpaidLateFees.toFixed(2)} JOD</b></p>
         <h3>Subscriptions (${d.subscriptions.length})</h3>
         <table><tr><th>ID</th><th>Plan</th><th>Start</th><th>End</th><th>Status</th><th>Price</th></tr>
-          ${d.subscriptions.map(s=>`<tr><td>${s.id}</td><td>${s.planName}</td><td>${s.startDate}</td><td>${s.endDate}</td><td>${statusBadge(s)}</td><td>${s.finalPrice.toFixed(2)}</td></tr>`).join("")}</table>
+          ${d.subscriptions.map(s=>`<tr><td>${s.id}</td><td>${esc(s.planName)}</td><td>${s.startDate}</td><td>${s.endDate}</td><td>${statusBadge(s)}</td><td>${s.finalPrice.toFixed(2)}</td></tr>`).join("")}</table>
         <h3>Payments (${d.payments.length})</h3>
         <table><tr><th>ID</th><th>Sub #</th><th>Amount</th><th>Date</th><th>Note</th></tr>
-          ${d.payments.map(p=>`<tr><td>${p.id}</td><td>${p.subscriptionId??"—"}</td><td>${p.amount.toFixed(2)}</td><td>${p.date}</td><td>${p.note}</td></tr>`).join("")}</table>
+          ${d.payments.map(p=>`<tr><td>${p.id}</td><td>${p.subscriptionId??"—"}</td><td>${p.amount.toFixed(2)}</td><td>${p.date}</td><td>${esc(p.note)}</td></tr>`).join("")}</table>
         <h3>Attendance (${d.attendance.length} visits)</h3>
         <p>${d.attendance.join(", ") || "No visits yet."}</p>
         <h3>Cancellations &amp; Refunds (${d.cancellations.length})</h3>
         <table><tr><th>Sub #</th><th>Paid</th><th>Refund</th><th>Reason</th><th>Date</th></tr>
-          ${d.cancellations.map(c=>`<tr><td>${c.subscriptionId}</td><td>${c.amountPaid.toFixed(2)}</td><td>${c.refundAmount.toFixed(2)}</td><td>${c.reason}</td><td>${c.cancelledDate}</td></tr>`).join("")}</table>
+          ${d.cancellations.map(c=>`<tr><td>${c.subscriptionId}</td><td>${c.amountPaid.toFixed(2)}</td><td>${c.refundAmount.toFixed(2)}</td><td>${esc(c.reason)}</td><td>${c.cancelledDate}</td></tr>`).join("")}</table>
       `;
         memberModal.classList.add("open");
     }
 
     const addMember = () => callApi("/api/members","POST",{name:mName.value,age:mAge.value,email:mEmail.value,phone:mPhone.value},"mMsg");
-    const editMember = (id, oldN, oldA, oldE, oldP) => {
+    const editMember = (id) => {
+        const { name: oldN, age: oldA, email: oldE, phone: oldP } = memberList.find(m => m.id === id);
         const name = prompt("New name:", oldN);
         const age = prompt("New age (16–70):", oldA);
         const email = prompt("New email (leave empty to keep current):", oldE);
         const phone = prompt("New phone (leave empty to keep current):", oldP);
-        if (name !== null && age !== null) callApi(`/api/members/${id}`,"PUT",{name,age,email,phone},"mMsg");
+        if (name !== null && age !== null && email !== null && phone !== null) callApi(`/api/members/${id}`,"PUT",{name,age,email,phone},"mMsg");
     };
     const addPlan = () => callApi("/api/plans","POST",{name:pName.value,price:pPrice.value,durationMonths:pDur.value},"pMsg");
     const enroll = () => callApi("/api/enroll","POST",{memberId:eMember.value,planId:ePlan.value,startDate:eStart.value},"sMsg");
@@ -537,7 +589,7 @@
     const recordPayment = () => callApi("/api/payments","POST",{subscriptionId:paySubId.value,amount:payAmt.value,date:payDate.value},"payMsg");
 
     async function calcDiscount() {
-        const d = await (await fetch(`/api/discount?price=${dPrice.value}&months=${dMonths.value}&age=${dAge.value}`)).json();
+        const d = await (await fetch(`/api/discount?price=${dPrice.value}&months=${dMonths.value}&studentType=${dStudent.value}&studentVerified=${dVerified.checked}`)).json();
         setMsg("dMsg", `Applied: ${d.applied}% (${d.type}) | Long-term: ${d.longTerm}% | Student: ${d.student}% → Final: ${d.finalPrice.toFixed(2)} JOD`, true);
     }
     async function getRevenue() {
@@ -548,6 +600,40 @@
 
     showPage(window.location.hash.replace("#","") || "dashboard");
     loadAll();
+
+    async function loadProofs() {
+        const list = await (await fetch("/api/student-requests")).json();
+        const colors = {PENDING:"var(--warning)", VERIFIED:"var(--success)", REJECTED:"var(--danger)"};
+        proofs = list;
+        vRows.innerHTML = list.map(r => `<tr><td>${r.id}</td><td>${esc(r.name)}</td><td>${esc(r.email)}</td><td>${r.type}</td>
+            <td><a href="/api/student-requests/${r.id}/file" target="_blank">View Proof</a></td>
+            <td style="color:${colors[r.status]};font-weight:700">${r.status}</td><td>${esc(r.submittedAt)}</td><td>${esc(r.reason)}</td>
+            <td>${r.status === "PENDING" ? `<button class="small" onclick="review(${r.id},'approve')">✓ Approve</button>
+                <button class="small secondary" onclick="review(${r.id},'reject')">✕ Reject</button>` : "—"}</td></tr>`).join("")
+            || `<tr><td colspan="9">No requests yet.</td></tr>`;
+        renderDashMembers();
+    }
+    async function showProofResult(response, msgId) {
+        const d = await response.json();
+        setMsg(msgId, d.message, d.ok);
+        await loadProofs();
+    }
+    async function sendProof() {
+        const body = new FormData();
+        body.append("memberId", vMember.value);
+        body.append("studentType", vType.value);
+        if (vFile.files[0]) body.append("file", vFile.files[0]);
+        await showProofResult(await fetch("/api/student-requests", {method:"POST", body}), "vMsg");
+    }
+    async function review(id, decision) {
+        const body = new FormData();
+        if (decision === "reject") {
+            const reason = prompt("Rejection reason");
+            if (reason === null) return;
+            body.append("reason", reason);
+        }
+        await showProofResult(await fetch(`/api/student-requests/${id}/${decision}`, {method:"POST", body}), "vrMsg");
+    }
 </script>
 </body>
 </html>
