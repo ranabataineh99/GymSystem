@@ -11,6 +11,7 @@ import java.sql.*;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import repository.MemberRepositoryImpl;
+import repository.PromotionRepository;
 import java.util.*;
 
 public class Main {
@@ -18,6 +19,7 @@ public class Main {
     public static void main(String[] args) {
         Database.init();
         try (Connection c = Database.connect()) {
+            db.PaymentStore.linkAll(c);
             db.ScheduleStore.refreshLateFees(c, LocalDate.now());
         } catch (SQLException e) {
             throw new RuntimeException("Failed to refresh late fees", e);
@@ -37,6 +39,10 @@ public class Main {
         AttendanceService attendanceService = new AttendanceService();
         NotificationService notificationService = new NotificationService();
         ReportService reportService = new ReportService();
+        PromotionService promotionService = new PromotionService();
+        PromotionRepository promotions = new PromotionRepository();
+        SmsSender smsSender = new TwilioSmsSender();
+        ExpirySmsService expirySms = new ExpirySmsService(smsSender);
 
         Javalin app = Javalin.create(config ->
                 config.staticFiles.add("/public", Location.CLASSPATH)
@@ -254,7 +260,8 @@ public class Main {
             try (Connection c = Database.connect()) {
                 Member m = findMember(c, id);
                 boolean hasActive = hasActiveSubscription(c, id, LocalDate.now());
-                String msg = memberDeletionService.deleteMember(m, hasActive);
+                db.ScheduleStore.refreshLateFees(c, LocalDate.now());
+                String msg = memberDeletionService.deleteMember(m, hasActive, db.PaymentStore.outstanding(c, id));
                 // Members with history are hidden, so financial records stay intact
                 String sql = hasHistory(c, id)
                         ? "UPDATE members SET deleted=1, email=NULL WHERE id=?"
@@ -346,20 +353,22 @@ public class Main {
                     Subscription existing = latestActiveSubscription(c, memberId);
                     Subscription newSub = enrollmentService.enroll(member, plan, startDate, existing, today);
 
-                    DiscountService.StudentType studentType = db.StudentVerifications.verifiedType(c, memberId);
-                    DiscountService.VerificationStatus verification = studentType == DiscountService.StudentType.NONE
-                            ? DiscountService.VerificationStatus.PENDING : DiscountService.VerificationStatus.VERIFIED;
-                    int stuPct = discountService.studentDiscountPercent(studentType, verification);
-                    int appliedPct = discountService.highestDiscountPercent(
-                            plan.getDurationMonths(), studentType, verification);
-                    String discountType = appliedPct == 0 ? "None"
-                            : (appliedPct == stuPct ? "Student (verified)" : "Long-term (6+ mo)");
-                    double finalPrice = discountService.finalPrice(plan.getPrice(), appliedPct);
-
-                    PaymentService.Frequency frequency = parseFrequency(body.get("frequency"));
-                    LocalDate firstDue = parseFirstDue(body.get("firstDueDate"), startDate, newSub.getEndDate(), today);
-                    var schedule = paymentService.buildSchedule(finalPrice, plan.getDurationMonths(), frequency, firstDue);
-
+                    DiscountService.StudentType studentType = parseStudentType(body.get("studentType"));
+                    boolean declared = Boolean.parseBoolean(Objects.toString(body.get("declared"), "false"));
+                    var applied = promotionService.best(plan.getPrice(), plan.getDurationMonths(), studentType,
+                            db.StudentVerifications.status(studentType, declared), promotions.findAll(c), today);
+                    int appliedPct = "PERCENTAGE".equals(applied.type()) ? (int) Math.round(applied.value()) : 0;
+                    String discountType = applied.name();
+                    double finalPrice = applied.finalPrice();
+                    PaymentService.Frequency frequency = paymentService.frequencyFor(plan.getDurationMonths());
+                    var schedule = paymentService.buildAutoSchedule(finalPrice, plan.getDurationMonths(),
+                            startDate, newSub.getEndDate(), today);
+                    double initial = schedule.get(0).amount();
+                    double received = parseDoubleSafe(body.get("initialPayment"), 0);
+                    if (Math.round(received * 100) != Math.round(initial * 100)) {
+                        throw new IllegalArgumentException(String.format(
+                                "Initial payment of %.2f JOD (5%% of %.2f) is required to complete enrollment", initial, finalPrice));
+                    }
                     try (PreparedStatement ps = c.prepareStatement(
                             "INSERT INTO subscriptions(member_id, plan_id, start_date, end_date, base_price, discount_percent, discount_type, final_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
                         ps.setInt(1, memberId);
@@ -379,51 +388,20 @@ public class Main {
                         newId = rs.getInt(1);
                     }
                     db.ScheduleStore.save(c, newId, frequency, schedule);
+                    db.PaymentStore.recordInitial(c, newId, initial, today.toString());
+                    promotions.saveSnapshot(c, newId, applied);
+                    db.StudentVerifications.saveDeclaration(c, memberId, newId, studentType, declared);
                     c.commit();
                     ctx.json(Map.of("ok", true, "message",
-                            String.format("Enrollment successful — ends %s | Base: %.2f | Discount: %d%% (%s) = %.2f | Due: %.2f JOD in %d installment(s), first on %s",
-                                    newSub.getEndDate(), plan.getPrice(), appliedPct, discountType, plan.getPrice() - finalPrice, finalPrice,
-                                    schedule.size(), firstDue)));
+                            String.format("Enrollment successful — ends %s | Base: %.2f | Discount: %s = %.2f | Price: %.2f JOD | Paid now: %.2f | %d installment(s), first on %s",
+                                    newSub.getEndDate(), plan.getPrice(), discountType, applied.amount(), finalPrice, initial,
+                                    schedule.size() - 1, schedule.get(1).dueDate())));
                 } catch (Exception e) {
                     c.rollback();
                     throw e;
                 } finally {
                     c.setAutoCommit(true);
                 }
-            } catch (Exception e) {
-                ctx.status(400).json(Map.of("ok", false, "message", friendlyError(e)));
-            }
-        });
-
-        app.post("/api/subscriptions/{id}/renew", ctx -> {
-            int subId = parseIntSafe(ctx.pathParam("id"), 0);
-            Map<String, Object> body = ctx.bodyAsClass(Map.class);
-            int months = parseIntSafe(body.get("months"), 0);
-            LocalDate today = LocalDate.now();
-
-            try (Connection c = Database.connect()) {
-                Subscription sub = null;
-                try (PreparedStatement ps = c.prepareStatement(
-                        "SELECT end_date FROM subscriptions WHERE id=? AND cancelled=0 "
-                                + "AND member_id IN (SELECT id FROM members WHERE deleted=0)")) {
-                    ps.setInt(1, subId);
-                    ResultSet rs = ps.executeQuery();
-                    if (rs.next()) {
-                        sub = new Subscription(LocalDate.parse(rs.getString("end_date")));
-                    }
-                }
-                if (sub == null) {
-                    ctx.status(404).json(Map.of("ok", false, "message", "Active subscription not found"));
-                    return;
-                }
-                String msg = subscriptionService.renewSubscription(sub, months, today);
-
-                try (PreparedStatement ps = c.prepareStatement("UPDATE subscriptions SET end_date=? WHERE id=?")) {
-                    ps.setString(1, sub.getEndDate().toString());
-                    ps.setInt(2, subId);
-                    ps.executeUpdate();
-                }
-                ctx.json(Map.of("ok", true, "message", msg + " — new end: " + sub.getEndDate()));
             } catch (Exception e) {
                 ctx.status(400).json(Map.of("ok", false, "message", friendlyError(e)));
             }
@@ -462,9 +440,9 @@ public class Main {
                             sub.setCancelled(rs.getInt("cancelled") == 1);
                         }
                     }
-                    double refund = paidAmount > 0 ? cancellationService.cancelSubscription(sub, cancelDate) : 0.0;
+                    double refund = paidAmount > 0 ? cancellationService.cancelSubscription(sub, cancelDate, LocalDate.now()) : 0.0;
                     if (paidAmount == 0) {
-                        cancellationService.cancelSubscription(sub, cancelDate);
+                        cancellationService.cancelSubscription(sub, cancelDate, LocalDate.now());
                     }
                     String reason = paidAmount == 0 ? "No payment recorded for this subscription"
                             : (refund > 0 ? "Cancelled within 3-day refund window" : "Cancelled after 3-day refund window");
@@ -492,7 +470,7 @@ public class Main {
                     }
                     c.commit();
                     ctx.json(Map.of("ok", true, "message",
-                            String.format("Cancelled | Paid: %.2f JOD | Refund: %.2f JOD (%s)", paidAmount, refund, reason)));
+                            String.format("Cancelled | Paid: %.2f JOD | Refund: %.2f JOD (%s) — recorded only, hand the money back separately", paidAmount, refund, reason)));
                 } catch (Exception e) {
                     c.rollback();
                     throw e;
@@ -511,13 +489,14 @@ public class Main {
                 db.ScheduleStore.refreshLateFees(c, LocalDate.now());
                 try (Statement s = c.createStatement();
                      ResultSet rs = s.executeQuery("""
-                         SELECT lf.*, m.name AS member_name
+                         SELECT lf.*, m.name AS member_name, m.phone AS member_phone
                          FROM late_fees lf LEFT JOIN members m ON lf.member_id = m.id
                          ORDER BY lf.id DESC
                      """)) {
                     while (rs.next()) {
                         Map<String, Object> row = buildFeeRow(rs);
                         row.put("memberName", Objects.toString(rs.getString("member_name"), "—"));
+                        row.put("phone", Objects.toString(rs.getString("member_phone"), ""));
                         list.add(row);
                     }
                 }
@@ -549,7 +528,7 @@ public class Main {
                     row.put("remaining", st.remaining());
                     row.put("status", st.status().name());
                     row.put("daysLate", days);
-                    row.put("lateFee", lateFeeService.calculateLateFee(days));
+                    row.put("lateFee", db.ScheduleStore.fee(c, subId, st.installment().seq()));
                     list.add(row);
                 }
                 ctx.json(list);
@@ -582,9 +561,9 @@ public class Main {
                     }
                     db.LegacySubscription old = found.get(0);
                     PaymentService.Frequency frequency = parseFrequency(body.get("frequency"));
-                    LocalDate firstDue = parseFirstDue(body.get("firstDueDate"), old.start(), old.end(), today);
-                    // The end date includes any renewals, but the price covers the plan's months only
-                    var schedule = paymentService.buildSchedule(old.price(), old.months(), frequency, firstDue);
+                    LocalDate firstDue = parseFirstDue(body.get("firstDueDate"), old.start(), old.planEnd(), today);
+                    // The price covers the plan's months only, so renewals do not extend the installments
+                    var schedule = paymentService.buildSchedule(old.price(), old.months(), frequency, firstDue, old.planEnd());
                     db.ScheduleStore.save(c, subId, frequency, schedule);
                     c.commit();
                     ctx.json(Map.of("ok", true, "message",
@@ -646,19 +625,82 @@ public class Main {
         });
 
         // ===== DISCOUNTS: Req #12, #13, #14 =====
-        db.StudentVerifications.register(app);
+        // ===== EXPIRY SMS: checked at startup, then every hour =====
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor().scheduleWithFixedDelay(() -> {
+            try (Connection c = Database.connect()) {
+                expirySms.run(c, LocalDate.now());
+            } catch (Exception e) {
+                System.err.println("SMS job failed: " + e.getMessage());
+            }
+        }, 0, 1, java.util.concurrent.TimeUnit.HOURS);
+
+        app.get("/api/sms", ctx -> {
+            List<Map<String, Object>> list = new ArrayList<>();
+            try (Connection c = Database.connect(); Statement s = c.createStatement();
+                 ResultSet rs = s.executeQuery("SELECT n.*, m.name FROM sms_notifications n "
+                         + "JOIN subscriptions s ON s.id = n.subscription_id JOIN members m ON m.id = s.member_id "
+                         + "ORDER BY n.id DESC")) {
+                while (rs.next()) {
+                    list.add(Map.of("id", rs.getInt("id"), "name", rs.getString("name"),
+                            "phone", Objects.toString(rs.getString("phone"), ""), "endDate", rs.getString("end_date"),
+                            "stage", rs.getInt("stage"), "status", rs.getString("status"),
+                            "attempts", rs.getInt("attempts"), "sentAt", rs.getString("sent_at"),
+                            "error", Objects.toString(rs.getString("error"), "")));
+                }
+            }
+            ctx.json(Map.of("configured", smsSender.isConfigured(), "rows", list));
+        });
+        // Sends what is due now; a failed message still gets 3 attempts in total
+        app.post("/api/sms/run", ctx -> {
+            if (!smsSender.isConfigured()) {
+                throw new IllegalStateException("SMS provider is not configured: set the TWILIO_ variables");
+            }
+            try (Connection c = Database.connect()) {
+                ctx.json(Map.of("ok", true, "message", "Sent " + expirySms.run(c, LocalDate.now()) + " message(s)"));
+            }
+        });
+
+        // ===== PROMOTIONS =====
+        app.delete("/api/promotions/{id}", ctx -> {
+            try (Connection c = Database.connect()) {
+                promotions.delete(c, parseIntSafe(ctx.pathParam("id"), 0));
+            }
+            ctx.json(Map.of("ok", true, "message", "Discount deleted"));
+        });
+        app.get("/api/promotions", ctx -> {
+            try (Connection c = Database.connect()) {
+                ctx.json(promotions.findAll(c).stream().map(p -> Map.of(
+                        "id", p.id(), "name", p.name(), "description", Objects.toString(p.description(), ""),
+                        "type", p.type().name(), "value", p.value(), "startDate", p.startDate().toString(),
+                        "endDate", p.endDate().toString(), "active", p.active())).toList());
+            }
+        });
+        app.post("/api/promotions", ctx -> {
+            Map<String, Object> b = ctx.bodyAsClass(Map.class);
+            var p = new model.Promotion(parseIntSafe(b.get("id"), 0), Objects.toString(b.get("name"), ""),
+                    Objects.toString(b.get("description"), ""),
+                    model.Promotion.Type.valueOf(Objects.toString(b.get("type"), "")),
+                    parseDoubleSafe(b.get("value"), 0),
+                    LocalDate.parse(Objects.toString(b.get("startDate"), "")),
+                    LocalDate.parse(Objects.toString(b.get("endDate"), "")),
+                    Boolean.parseBoolean(Objects.toString(b.get("active"), "true")));
+            try (Connection c = Database.connect()) {
+                promotions.save(c, p);
+            }
+            ctx.json(Map.of("ok", true, "message", "Discount saved"));
+        });
 
         app.get("/api/discount", ctx -> {
-            double basePrice = parseDoubleSafe(ctx.queryParam("price"), 0);
-            int months = parseIntSafe(ctx.queryParam("months"), 1);
             DiscountService.StudentType studentType = parseStudentType(ctx.queryParam("studentType"));
-            DiscountService.VerificationStatus verification = parseVerification(ctx.queryParam("studentVerified"));
-            int longPct = discountService.longTermDiscountPercent(months);
-            int stuPct = discountService.studentDiscountPercent(studentType, verification);
-            int bestPct = discountService.highestDiscountPercent(months, studentType, verification);
-            double finalPrice = discountService.finalPrice(basePrice, bestPct);
-            String type = bestPct == 0 ? "None" : (bestPct == stuPct ? "Student (verified)" : "Long-term (6+ mo)");
-            ctx.json(Map.of("longTerm", longPct, "student", stuPct, "applied", bestPct, "type", type, "finalPrice", finalPrice));
+            boolean declared = "true".equals(ctx.queryParam("declared"));
+            try (Connection c = Database.connect()) {
+                var d = promotionService.best(parseDoubleSafe(ctx.queryParam("price"), 0),
+                        parseIntSafe(ctx.queryParam("months"), 1), studentType,
+                        db.StudentVerifications.status(studentType, declared),
+                        promotions.findAll(c), LocalDate.now());
+                ctx.json(Map.of("name", d.name(), "amount", d.amount(), "finalPrice", d.finalPrice(),
+                        "initialPayment", d.finalPrice() > 0 ? paymentService.initialPayment(d.finalPrice()) : 0.0));
+            }
         });
 
         // ===== ATTENDANCE + MULTI-MONTH REPORT: Req #16 & #17 =====
@@ -742,7 +784,10 @@ public class Main {
                  Statement s = c.createStatement();
                  ResultSet rs = s.executeQuery("""
                      SELECT p.id, p.member_id, p.subscription_id, p.amount, p.date, p.note,
-                            m.name AS member_name
+                            m.name AS member_name,
+                            (SELECT GROUP_CONCAT(CASE a.installment_seq WHEN 0 THEN 'Initial' ELSE '#' || a.installment_seq END
+                                    || ': ' || PRINTF('%.2f', a.amount), ', ')
+                             FROM payment_allocations a WHERE a.payment_id = p.id) AS covers
                      FROM payments p LEFT JOIN members m ON p.member_id = m.id
                      ORDER BY p.id DESC
                  """)) {
@@ -755,6 +800,7 @@ public class Main {
                     row.put("amount", rs.getDouble("amount"));
                     row.put("date", rs.getString("date"));
                     row.put("note", Objects.toString(rs.getString("note"), ""));
+                    row.put("installments", Objects.toString(rs.getString("covers"), "—"));
                     list.add(row);
                 }
             }
@@ -842,6 +888,7 @@ public class Main {
         row.put("id", subId);
         row.put("memberId", rs.getInt("member_id"));
         row.put("memberName", rs.getString("member_name"));
+        row.put("planId", rs.getInt("plan_id"));
         row.put("planName", rs.getString("plan_name"));
         row.put("basePrice", rs.getDouble("base_price") > 0 ? rs.getDouble("base_price") : rs.getDouble("plan_price"));
         row.put("discountPercent", rs.getInt("discount_percent"));
@@ -954,10 +1001,11 @@ public class Main {
 
     private static Subscription latestActiveSubscription(Connection c, int memberId) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement(
-                "SELECT end_date FROM subscriptions WHERE member_id=? AND cancelled=0 ORDER BY end_date DESC LIMIT 1")) {
+                "SELECT start_date, end_date FROM subscriptions WHERE member_id=? AND cancelled=0 ORDER BY end_date DESC LIMIT 1")) {
             ps.setInt(1, memberId);
             ResultSet rs = ps.executeQuery();
-            return rs.next() ? new Subscription(LocalDate.parse(rs.getString("end_date"))) : null;
+            return rs.next() ? new Subscription(LocalDate.parse(rs.getString("start_date")),
+                    LocalDate.parse(rs.getString("end_date")), 0.0) : null;
         }
     }
 
@@ -993,12 +1041,6 @@ public class Main {
     private static DiscountService.StudentType parseStudentType(Object val) {
         String s = Objects.toString(val, "").trim();
         return s.isEmpty() ? DiscountService.StudentType.NONE : DiscountService.StudentType.valueOf(s);
-    }
-
-    private static DiscountService.VerificationStatus parseVerification(Object val) {
-        return "true".equals(Objects.toString(val, ""))
-                ? DiscountService.VerificationStatus.VERIFIED
-                : DiscountService.VerificationStatus.PENDING;
     }
 
     private static int parseIntSafe(Object val, int fallback) {

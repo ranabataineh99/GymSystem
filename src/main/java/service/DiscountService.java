@@ -19,7 +19,8 @@ public class DiscountService {
     public enum VerificationStatus {
         PENDING,
         VERIFIED,
-        REJECTED
+        REJECTED,
+        DECLARED
     }
 
     // Requirement 12:
@@ -37,7 +38,7 @@ public class DiscountService {
     }
 
     // Requirement 13:
-    // 20% discount for verified university or Tawjihi students only.
+    // 20% discount for self-declared university or Tawjihi students only.
     public int studentDiscountPercent(
             StudentType studentType,
             VerificationStatus status
@@ -52,7 +53,8 @@ public class DiscountService {
                 studentType == StudentType.UNIVERSITY
                         || studentType == StudentType.TAWJIHI;
 
-        return eligibleStudent && status == VerificationStatus.VERIFIED
+        return eligibleStudent && (status == VerificationStatus.DECLARED
+                || status == VerificationStatus.VERIFIED) // VERIFIED: legacy records
                 ? STUDENT_PERCENT
                 : 0;
     }

@@ -74,12 +74,13 @@ class PaymentScheduleTest {
     }
 
     @Test
-    @DisplayName("Not overdue on the due date, overdue the day after, even if partly paid")
+    @DisplayName("Not overdue on the due date, overdue only after 7 grace days, even if partly paid")
     void overdueBoundary() {
         List<Installment> s = service.buildSchedule(30, 1, ONE_TIME, jan5);
         List<Payment> part = List.of(new Payment(1, 10, jan5));
         assertEquals(PARTIALLY_PAID, service.allocate(s, part, jan5).get(0).status());
-        assertEquals(OVERDUE, service.allocate(s, part, jan5.plusDays(1)).get(0).status());
+        assertEquals(PARTIALLY_PAID, service.allocate(s, part, jan5.plusDays(7)).get(0).status());
+        assertEquals(OVERDUE, service.allocate(s, part, jan5.plusDays(8)).get(0).status());
     }
 
     @Test

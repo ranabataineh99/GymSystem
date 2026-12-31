@@ -40,7 +40,7 @@ class CancellationServiceTest {
         void fullRefundWithinThreeDays() {
             double refund = service.cancelSubscription(
                     subscription,
-                    START.plusDays(3)
+                    START.plusDays(2)
             );
 
             assertEquals(50.00, refund, 0.001);
@@ -168,9 +168,9 @@ class CancellationServiceTest {
 
         @Test
         @Tag("bva")
-        void dayThreeGetsFullRefund() {
+        void fourthDayGetsNoRefund() {
             assertEquals(
-                    50.00,
+                    0.00,
                     service.cancelSubscription(
                             subscription,
                             START.plusDays(3)

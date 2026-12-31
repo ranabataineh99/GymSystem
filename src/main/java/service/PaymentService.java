@@ -25,6 +25,9 @@ public class PaymentService {
 
     public enum Frequency {
         ONE_TIME(0),
+        WEEKLY(0),
+        EVERY_2_WEEKS(0),
+        EVERY_3_WEEKS(0),
         MONTHLY(1),
         QUARTERLY(3);
 
@@ -60,6 +63,9 @@ public class PaymentService {
         if (firstDue == null) {
             throw new IllegalArgumentException("Choose the first due date");
         }
+        if (frequency != Frequency.ONE_TIME && frequency.months == 0) {
+            throw new IllegalArgumentException("Weekly schedules are created automatically at enrollment");
+        }
         int step = frequency == Frequency.ONE_TIME ? durationMonths : frequency.months;
         int count = (durationMonths + step - 1) / step;
         long totalCents = Math.round(total * 100);
@@ -75,6 +81,75 @@ public class PaymentService {
             used += cents;
             // Always count from the first date, so 31 Jan -> 28 Feb -> 31 Mar
             schedule.add(new Installment(i + 1, firstDue.plusMonths((long) i * step), cents / 100.0));
+        }
+        return schedule;
+    }
+
+    /** Like buildSchedule, but every due date must stay out of the last 7 days of the subscription. */
+    public List<Installment> buildSchedule(double total, int durationMonths, Frequency frequency,
+                                           LocalDate firstDue, LocalDate end) {
+        List<Installment> schedule = buildSchedule(total, durationMonths, frequency, firstDue);
+        LocalDate latest = end.minusDays(7);
+        if (schedule.get(schedule.size() - 1).dueDate().isAfter(latest)) {
+            throw new IllegalArgumentException("All due dates must be on or before " + latest
+                    + ": choose an earlier first due date or fewer installments");
+        }
+        return schedule;
+    }
+
+    public static final int INITIAL_PERCENT = 5;
+    private static final int GRACE_DAYS = 7;
+
+    /** 5% of the price after discounts. */
+    public double initialPayment(double finalPrice) {
+        if (!Double.isFinite(finalPrice) || finalPrice <= 0) {
+            throw new IllegalArgumentException("Invalid final price");
+        }
+        return money(finalPrice).multiply(BigDecimal.valueOf(INITIAL_PERCENT))
+                .movePointLeft(2).setScale(2, RoundingMode.HALF_UP).doubleValue();
+    }
+
+    public Frequency frequencyFor(int durationMonths) {
+        return switch (durationMonths) {
+            case 1 -> Frequency.WEEKLY;
+            case 2 -> Frequency.EVERY_2_WEEKS;
+            case 3 -> Frequency.EVERY_3_WEEKS;
+            default -> Frequency.MONTHLY;
+        };
+    }
+
+    /**
+     * Installment 0 is the initial payment, due on the enrollment date. The rest is split equally
+     * over due dates that stay out of the last 7 days; the last installment absorbs rounding.
+     */
+    public List<Installment> buildAutoSchedule(double total, int durationMonths, LocalDate start,
+                                               LocalDate end, LocalDate enrolledOn) {
+        if (durationMonths < 1) {
+            throw new IllegalArgumentException("Invalid plan duration");
+        }
+        long initial = Math.round(initialPayment(total) * 100);
+        long rest = Math.round(total * 100) - initial;
+        Frequency frequency = frequencyFor(durationMonths);
+        List<LocalDate> dates = new ArrayList<>();
+        for (int k = 1; ; k++) {
+            LocalDate due = switch (frequency) {
+                case WEEKLY -> start.plusWeeks(k);
+                case EVERY_2_WEEKS -> start.plusWeeks(2L * k);
+                case EVERY_3_WEEKS -> start.plusWeeks(3L * k);
+                default -> start.plusMonths(k);
+            };
+            if (due.isAfter(end.minusDays(7))) break;
+            dates.add(due);
+        }
+        if (initial <= 0 || dates.isEmpty() || rest / dates.size() <= 0) {
+            throw new IllegalArgumentException("Price is too small to split into installments");
+        }
+        List<Installment> schedule = new ArrayList<>();
+        schedule.add(new Installment(0, enrolledOn, initial / 100.0));
+        long each = rest / dates.size();
+        for (int i = 0; i < dates.size(); i++) {
+            long cents = i == dates.size() - 1 ? rest - each * i : each;
+            schedule.add(new Installment(i + 1, dates.get(i), cents / 100.0));
         }
         return schedule;
     }
@@ -103,7 +178,7 @@ public class PaymentService {
             }
             boolean settled = paid == needed;
             PaymentStatus status = settled ? PaymentStatus.PAID
-                    : today.isAfter(installment.dueDate()) ? PaymentStatus.OVERDUE
+                    : today.isAfter(installment.dueDate().plusDays(GRACE_DAYS)) ? PaymentStatus.OVERDUE
                     : paid > 0 ? PaymentStatus.PARTIALLY_PAID
                     : PaymentStatus.UNPAID;
             states.add(new InstallmentState(installment, paid / 100.0, settled ? lastDate : null, status));

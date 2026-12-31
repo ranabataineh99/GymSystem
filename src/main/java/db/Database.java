@@ -117,6 +117,66 @@ public class Database {
                 )
             """);
 
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS promotions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    description TEXT DEFAULT '',
+                    type TEXT NOT NULL,
+                    value REAL NOT NULL,
+                    start_date TEXT NOT NULL,
+                    end_date TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1
+                )
+            """);
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS subscription_discounts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    subscription_id INTEGER NOT NULL UNIQUE REFERENCES subscriptions(id),
+                    promotion_id INTEGER REFERENCES promotions(id),
+                    source TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    type TEXT NOT NULL,
+                    value REAL NOT NULL,
+                    amount REAL NOT NULL
+                )
+            """);
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS student_declarations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    member_id INTEGER NOT NULL REFERENCES members(id),
+                    subscription_id INTEGER NOT NULL REFERENCES subscriptions(id),
+                    student_type TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    declared_at TEXT NOT NULL
+                )
+            """);
+
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS payment_allocations (
+                    payment_id INTEGER NOT NULL REFERENCES payments(id),
+                    subscription_id INTEGER NOT NULL,
+                    installment_seq INTEGER NOT NULL,
+                    amount REAL NOT NULL,
+                    PRIMARY KEY (payment_id, installment_seq)
+                )
+            """);
+
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS sms_notifications (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    subscription_id INTEGER NOT NULL,
+                    end_date TEXT NOT NULL,
+                    stage INTEGER NOT NULL,
+                    phone TEXT,
+                    status TEXT NOT NULL,
+                    attempts INTEGER NOT NULL,
+                    sent_at TEXT NOT NULL,
+                    error TEXT,
+                    UNIQUE(subscription_id, end_date, stage)
+                )
+            """);
+
             // Safe migrations for older gym.db files
             addColumnIfMissing(st, "subscriptions", "base_price", "REAL NOT NULL DEFAULT 0");
             addColumnIfMissing(st, "subscriptions", "discount_percent", "INTEGER NOT NULL DEFAULT 0");

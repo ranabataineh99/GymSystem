@@ -8,7 +8,9 @@ import service.PaymentService;
 import java.sql.*;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Stores payment schedules and keeps late fees up to date.
@@ -38,6 +40,7 @@ public class ScheduleStore {
                 ps.executeUpdate();
             }
         }
+        PaymentStore.link(c, subId); // payments made before the schedule existed
     }
 
     /** Installments of a subscription with their status; empty if no schedule was set. */
@@ -55,7 +58,7 @@ public class ScheduleStore {
         }
         List<Payment> payments = new ArrayList<>();
         try (PreparedStatement ps = c.prepareStatement(
-                "SELECT amount, date FROM payments WHERE subscription_id=? AND COALESCE(note, '') != 'Late fee payment'")) {
+                "SELECT amount, date FROM payments WHERE subscription_id=? AND COALESCE(note, '') != 'Late fee payment' ORDER BY date, id")) {
             ps.setInt(1, subId);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -76,6 +79,7 @@ public class ScheduleStore {
         boolean previous = c.getAutoCommit();
         c.setAutoCommit(false);
         try {
+            trimOldFees(c); // first, so the budget below counts the reduced amounts
             List<Sub> subs = new ArrayList<>();
             try (Statement st = c.createStatement();
                  ResultSet rs = st.executeQuery("SELECT id, member_id, cancelled, cancellation_date FROM subscriptions "
@@ -92,14 +96,32 @@ public class ScheduleStore {
                 }
             }
             for (Sub sub : subs) {
+                // The 30 JOD cap covers all fees of the subscription together. Money already paid on
+                // fees (and old fees with no installment) is counted first, then the oldest installments.
+                Map<String, Double> paid = new HashMap<>();
+                double budget = LateFeeService.MAX_FEE;
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT end_date_snapshot, installment_seq, amount, paid_amount FROM late_fees WHERE subscription_id=?")) {
+                    ps.setInt(1, sub.id());
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            boolean scheduled = rs.getObject("installment_seq") != null;
+                            budget -= rs.getDouble(scheduled ? "paid_amount" : "amount");
+                            if (scheduled) paid.put(rs.getString("end_date_snapshot"), rs.getDouble("paid_amount"));
+                        }
+                    }
+                }
+                budget = Math.max(0, budget);
                 for (PaymentService.InstallmentState state : states(c, sub.id(), sub.asOf())) {
                     LocalDate due = state.installment().dueDate();
                     int days = LATE_FEES.daysLate(due, state.paidOn(), sub.asOf());
-                    double fee = LATE_FEES.calculateLateFee(days);
-                    if (fee > 0) {
-                        upsertFee(c, sub.memberId(), sub.id(), state.installment(), days, fee, today);
+                    double already = paid.getOrDefault(due.toString(), 0.0);
+                    double extra = Math.min(Math.max(0, LATE_FEES.calculateLateFee(days) - already), budget);
+                    budget -= extra;
+                    if (already + extra > 0) {
+                        upsertFee(c, sub.memberId(), sub.id(), state.installment(), days, already + extra, today);
                     } else {
-                        // e.g. a payment entered afterwards with its real (earlier) date
+                        // nothing owed: not late, settled in time, or the cap is used up
                         try (PreparedStatement ps = c.prepareStatement(
                                 "DELETE FROM late_fees WHERE subscription_id=? AND end_date_snapshot=? "
                                         + "AND installment_seq IS NOT NULL AND paid_amount=0")) {
@@ -116,6 +138,69 @@ public class ScheduleStore {
             throw e;
         } finally {
             c.setAutoCommit(previous);
+        }
+    }
+
+    /**
+     * Old fees have no installment, so they are never recalculated. This lowers their unpaid part
+     * until the subscription is within the cap, keeping the oldest first. Paid money is never changed.
+     */
+    private static void trimOldFees(Connection c) throws SQLException {
+        record Fee(int id, int subId, double amount, double paid) {
+        }
+        List<Fee> fees = new ArrayList<>();
+        try (Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery("SELECT id, subscription_id, amount, paid_amount FROM late_fees "
+                     + "WHERE installment_seq IS NULL ORDER BY subscription_id, end_date_snapshot, id")) {
+            while (rs.next()) {
+                fees.add(new Fee(rs.getInt(1), rs.getInt(2), rs.getDouble(3), rs.getDouble(4)));
+            }
+        }
+        Map<Integer, Double> room = new HashMap<>(); // what is left under the cap, per subscription
+        for (Fee f : fees) {
+            double left = room.containsKey(f.subId()) ? room.get(f.subId())
+                    : Math.max(0, LateFeeService.MAX_FEE - totalPaid(c, f.subId()));
+            double unpaid = Math.max(0, f.amount() - f.paid());
+            double keep = Math.min(unpaid, left);
+            room.put(f.subId(), left - keep);
+            if (keep == unpaid) continue;
+
+            double amount = f.paid() + keep;
+            String sql = amount == 0
+                    ? "DELETE FROM late_fees WHERE id=?"
+                    : "UPDATE late_fees SET amount=?, paid=? WHERE id=?";
+            try (PreparedStatement ps = c.prepareStatement(sql)) {
+                if (amount == 0) {
+                    ps.setInt(1, f.id());
+                } else {
+                    ps.setDouble(1, amount);
+                    ps.setInt(2, keep == 0 ? 1 : 0);
+                    ps.setInt(3, f.id());
+                }
+                ps.executeUpdate();
+            }
+        }
+    }
+
+    private static double totalPaid(Connection c, int subId) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT COALESCE(SUM(paid_amount), 0) FROM late_fees WHERE subscription_id=?")) {
+            ps.setInt(1, subId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getDouble(1) : 0;
+            }
+        }
+    }
+
+    /** The fee charged on one installment after the subscription cap. */
+    public static double fee(Connection c, int subId, int seq) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT COALESCE(SUM(amount), 0) FROM late_fees WHERE subscription_id=? AND installment_seq=?")) {
+            ps.setInt(1, subId);
+            ps.setInt(2, seq);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getDouble(1) : 0;
+            }
         }
     }
 

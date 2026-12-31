@@ -12,6 +12,14 @@ public class CancellationService {
 
     private static final int REFUND_WINDOW_DAYS = 3;
 
+    /** Same as below, and also rejects a cancellation date after today. */
+    public double cancelSubscription(Subscription subscription, LocalDate cancellationDate, LocalDate today) {
+        if (cancellationDate != null && cancellationDate.isAfter(today)) {
+            throw new IllegalArgumentException("Cancellation date cannot be in the future");
+        }
+        return cancelSubscription(subscription, cancellationDate);
+    }
+
     /**
      * Cancels a subscription and calculates the refund.
      *
@@ -83,7 +91,7 @@ public class CancellationService {
         // Calculate refund based on the 3-day refund window.
         BigDecimal refund = BigDecimal.ZERO;
 
-        if (elapsedDays <= REFUND_WINDOW_DAYS) {
+        if (elapsedDays < REFUND_WINDOW_DAYS) { // start day, +1, +2
             refund = BigDecimal.valueOf(amountPaid)
                     .setScale(2, RoundingMode.HALF_UP);
         }

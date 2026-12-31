@@ -198,6 +198,7 @@
     <a href="#plans" data-page="plans">📋 Plans</a>
     <a href="#subscriptions" data-page="subscriptions">🔄 Subscriptions</a>
     <a href="#attendance" data-page="attendance">✅ Attendance</a>
+    <a href="#promotions" data-page="promotions">🏷️ Promotions</a>
     <a href="#finance" data-page="finance">💰 Finance &amp; Reports</a>
 </aside>
 
@@ -212,13 +213,14 @@
             <div class="card"><h2>⚡ Quick Actions</h2><div class="quicks"><button class="quick" onclick="showPage('members')"><span>👤</span>Register Member</button><button class="quick" onclick="showPage('plans')"><span>🏋️</span>Add Plan</button><button class="quick" onclick="showPage('subscriptions')"><span>📝</span>Enroll Member</button><button class="quick" onclick="showPage('attendance')"><span>📅</span>Record Attendance</button><button class="quick" onclick="showPage('finance')"><span>🏷️</span>Discounts / Late Fee</button></div></div>
         </div>
         <div class="grid mid">
-            <div class="card"><h2>🔔 Expiry Alerts (Req #18)</h2><div class="scroll"><table id="dashAlerts"><thead><tr><th>Member Name</th><th>Plan</th><th>End Date</th><th>Ends In</th></tr></thead><tbody></tbody></table></div></div>
+            <div class="card"><h2>📱 Expiry SMS</h2>
+            <div class="row"><button onclick="runSms()">Send due now</button></div><div id="smsMsg" class="msg"></div>
+            <div class="scroll"><table><thead><tr><th>Member</th><th>Phone</th><th>Ends</th><th>Alert</th><th>Status</th><th>Tries</th><th>Last attempt</th><th>Error</th></tr></thead><tbody id="smsRows"></tbody></table></div></div>
+        <div class="card"><h2>🔔 Expiry Alerts (Req #18)</h2><div class="scroll"><table id="dashAlerts"><thead><tr><th>Member Name</th><th>Plan</th><th>End Date</th><th>Ends In</th></tr></thead><tbody></tbody></table></div></div>
             <div class="card"><h2>👥 Members Directory</h2>
                 <div class="row"><input id="dashQ" placeholder="Search member by name..." oninput="renderDashMembers()" /><button onclick="dashQ.value='';renderDashMembers()">Show All</button></div>
                 <div class="scroll"><table id="dashMembers"><thead><tr><th>ID</th><th>Name</th><th>Age</th><th>Email</th><th>Phone</th><th>Status</th><th>Actions</th></tr></thead><tbody></tbody></table></div></div>
         </div>
-        <div class="card"><h2>🛡️ Student Verification Requests</h2><div id="vrMsg" class="msg"></div>
-            <div class="scroll"><table><thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Student Type</th><th>Proof</th><th>Status</th><th>Submitted (UTC)</th><th>Rejection reason</th><th>Actions</th></tr></thead><tbody id="vRows"></tbody></table></div></div>
     </section>
 
     <!-- PAGE 2: MEMBERS -->
@@ -278,23 +280,14 @@
         <h1>Subscriptions</h1>
         <p class="subtitle">Enroll with automatic discount, unified Expired/Active status, renew, late fee, cancel &amp; refund (Req #7–#10, #12–#15, #18)</p>
         <div class="card">
-            <h2>Student verification</h2>
-            <div class="row">
-                <input id="vMember" type="number" min="1" placeholder="Member ID" />
-                <select id="vType"><option value="UNIVERSITY">University</option><option value="TAWJIHI">Tawjihi</option></select>
-                <input id="vFile" type="file" accept=".pdf,.jpg,.jpeg,.png" />
-                <button onclick="sendProof()">Send for review</button>
-            </div>
-            <div id="vMsg" class="msg"></div>
-        </div>
-        <div class="card">
             <h2>Enroll Member in Plan</h2>
             <div class="row">
                 <input id="eMember" type="number" min="1" placeholder="Member ID" />
                 <input id="ePlan" type="number" min="1" placeholder="Plan ID" />
                 <input id="eStart" type="date" />
-                <label>Payment: <select id="eFreq"><option value="">Choose frequency</option><option value="ONE_TIME">One-time</option><option value="MONTHLY">Monthly</option><option value="QUARTERLY">Every 3 months</option></select></label>
-                <label>First due date: <input id="eFirstDue" type="date" /></label>
+                <label>Initial payment (5%): <input id="eInitial" type="number" min="0.01" step="0.01" placeholder="JD received" /></label>
+                <label>Student Type: <select id="eStudent"><option value="">Not a Student</option><option value="UNIVERSITY">University Student</option><option value="TAWJIHI">Tawjihi Student</option></select></label>
+                <label><input id="eDeclared" type="checkbox" /> I confirm that the information provided is correct.</label>
                 <button onclick="enroll()">Enroll</button>
             </div>
             <div id="sMsg" class="msg"></div>
@@ -337,6 +330,27 @@
     </section>
 
     <!-- PAGE 6: FINANCE -->
+    <section id="page-promotions" class="page">
+        <h1>Promotions Management</h1>
+        <div class="card">
+            <h2>Add / Edit Discount</h2>
+            <div class="row">
+                <input id="prId" type="hidden" />
+                <input id="prName" placeholder="Discount Name" />
+                <input id="prDesc" placeholder="Description" />
+                <select id="prType"><option value="PERCENTAGE">Percentage</option><option value="FIXED">Fixed Amount (JD)</option></select>
+                <input id="prValue" type="number" min="0.01" step="0.01" placeholder="Value" />
+                <label>Start <input id="prStart" type="date" /></label>
+                <label>End <input id="prEnd" type="date" /></label>
+                <select id="prActive"><option value="true">Active</option><option value="false">Inactive</option></select>
+                <button onclick="savePromo()">Save Discount</button>
+                <button class="secondary" onclick="resetPromo()">Clear</button>
+            </div>
+            <div id="prMsg" class="msg"></div>
+            <div class="scroll"><table><thead><tr><th>Name</th><th>Description</th><th>Value</th><th>Period</th><th>Status</th><th>Actions</th></tr></thead><tbody id="prRows"></tbody></table></div>
+        </div>
+    </section>
+
     <section id="page-finance" class="page">
         <h1>Finance, Late Fees &amp; Revenue</h1>
         <p class="subtitle">Linked payments, late fee tracking, discounts, and Actual vs Expected revenue (Req #11–#15 &amp; #20)</p>
@@ -376,7 +390,7 @@
                 <input id="dPrice" type="number" min="0" step="0.01" value="100" placeholder="Base Price" />
                 <input id="dMonths" type="number" min="1" max="12" value="6" placeholder="Months" />
                 <select id="dStudent"><option value="">Not a student</option><option value="UNIVERSITY">University</option><option value="TAWJIHI">Tawjihi</option></select>
-                <label><input id="dVerified" type="checkbox" /> Verified</label>
+                <label><input id="dDeclared" type="checkbox" /> Declared</label>
                 <button onclick="calcDiscount()">Preview Discount</button>
             </div>
             <div id="dMsg" class="msg"></div>
@@ -385,7 +399,7 @@
         <div class="card">
             <h2>Payments History</h2>
             <table id="payTable">
-                <thead><tr><th>ID</th><th>Member</th><th>Sub #</th><th>Amount (JOD)</th><th>Date</th><th>Note</th></tr></thead>
+                <thead><tr><th>ID</th><th>Member</th><th>Sub #</th><th>Amount (JOD)</th><th>Date</th><th>Note</th><th>Installments</th></tr></thead>
                 <tbody></tbody>
             </table>
         </div>
@@ -394,7 +408,7 @@
             <h2>Late Fees Log (Calculated from each payment's due date)</h2>
             <div id="lfMsg" class="msg"></div>
             <table id="lfTable">
-                <thead><tr><th>ID</th><th>Member</th><th>Sub #</th><th>Due date</th><th>Days Late</th><th>Fee (JOD)</th><th>Paid</th><th>Status</th><th>Action</th></tr></thead>
+                <thead><tr><th>ID</th><th>Member Name</th><th>Phone</th><th>Sub #</th><th>Due date</th><th>Days Late</th><th>Fee (JOD)</th><th>Paid</th><th>Status</th><th>Action</th></tr></thead>
                 <tbody></tbody>
             </table>
         </div>
@@ -417,8 +431,6 @@
     // Local date (toISOString is UTC and gives yesterday just after midnight in Jordan)
     const todayStr = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     eStart.value = todayStr;
-    eFirstDue.value = todayStr;
-    eStart.addEventListener("change", () => eFirstDue.value = eStart.value);
     payDate.max = todayStr;
     attDate.value = todayStr;
     payDate.value = todayStr;
@@ -438,15 +450,15 @@
 
     // Escape user-entered text before putting it into innerHTML
     const esc = v => String(v ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
-    let memberList = [], dashSubs = [], proofs = [];
+    let memberList = [], dashSubs = [];
     today.textContent = "📅 " + now.toLocaleDateString("en-US", {month:"short", day:"numeric", year:"numeric"});
 
     function renderDashMembers() {
         const q = dashQ.value.trim().toLowerCase();
         document.querySelector("#dashMembers tbody").innerHTML = memberList.filter(m => m.name.toLowerCase().includes(q)).map(m => {
             const active = dashSubs.some(s => s.memberId === m.id && !s.cancelled && !s.expired);
-            const pending = proofs.some(r => r.memberId === m.id && r.status === "PENDING");
-            const state = pending ? ["alert","Pending"] : active ? ["active","Active"] : ["cancelled","Inactive"];
+            
+            const state = active ? ["active","Active"] : ["cancelled","Inactive"];
             return `<tr><td>${m.id}</td><td>${esc(m.name)}</td><td>${m.age}</td><td>${esc(m.email)}</td><td>${esc(m.phone)}</td>
                 <td><span class="badge ${state[0]}">${state[1]}</span></td>
                 <td><button class="small secondary" onclick="showPage('members');editMember(${m.id})">Edit</button>
@@ -504,7 +516,7 @@
         const rows = await (await fetch(`/api/subscriptions/${id}/schedule`)).json();
         openModal(`Payment schedule, subscription #${id}`, `<div class="scroll"><table>
             <tr><th>#</th><th>Due date</th><th>Amount</th><th>Paid</th><th>Left</th><th>Status</th><th>Days late</th><th>Late fee</th></tr>
-            ${rows.map(r => `<tr><td>${r.seq}</td><td>${r.dueDate}</td><td>${r.amount.toFixed(2)}</td><td>${r.paid.toFixed(2)}</td>
+            ${rows.map(r => `<tr><td>${r.seq || "Initial"}</td><td>${r.dueDate}</td><td>${r.amount.toFixed(2)}</td><td>${r.paid.toFixed(2)}</td>
                 <td>${r.remaining.toFixed(2)}</td><td>${payBadge(r.status)}</td><td>${r.daysLate}</td><td>${r.lateFee.toFixed(2)}</td></tr>`).join("")}</table></div>`);
     }
 
@@ -570,29 +582,29 @@
         document.querySelector("#sTable tbody").innerHTML = subs.length
             ? subs.map(s => `<tr>
             <td>${s.id}</td><td>${esc(s.memberName)} (#${s.memberId})</td>
-            <td>${esc(s.planName)}${s.discountPercent>0?` <span class="badge alert">-${s.discountPercent}%</span>`:""}</td>
+            <td>${esc(s.planName)}${s.basePrice>s.finalPrice?` <span class="badge alert">-${(s.basePrice-s.finalPrice).toFixed(2)} JD</span>`:""}</td>
             <td>${s.endDate}</td><td>${statusBadge(s)}</td>
             <td>${s.finalPrice.toFixed(2)} / ${s.paid.toFixed(2)} / <b>${s.remaining.toFixed(2)}</b><br>${s.cancelled ? `Refund: <b>${s.refund.toFixed(2)}</b> on ${s.cancellationDate ?? "—"}` : s.remaining <= 0 ? payBadge("PAID") : payBadge(s.paymentStatus)}</td>
             <td>${s.frequency ? `${freqName[s.frequency]}<br>${s.nextDueDate ? "Next due: " + s.nextDueDate : ""}${s.overdueAmount > 0 ? `<br><b style="color:var(--danger)">Overdue: ${s.overdueAmount.toFixed(2)}</b>` : ""}<br><button class="small secondary" onclick="showSchedule(${s.id})">View</button>`
               : s.cancelled ? "—" : `Not set<br><button class="small secondary" onclick="setSchedule(${s.id})">Set schedule</button>`}</td>
             <td>
-              ${!s.cancelled ? `<button class="small" onclick="renewSub(${s.id})">+3m</button>
+              ${!s.cancelled ? `<button class="small" onclick="renewSub(${s.memberId},${s.planId},'${s.endDate}',${s.daysLeft})">Renew</button>
               <button class="small danger" onclick="cancelSub(${s.id})">Cancel</button>` : "—"}
             </td></tr>`).join("")
             : `<tr><td colspan="8" style="color:#777D78;">No subscriptions yet.</td></tr>`;
 
         const payments = await (await fetch("/api/payments")).json();
         document.querySelector("#payTable tbody").innerHTML = payments.length
-            ? payments.map(p => `<tr><td>${p.id}</td><td>${esc(p.memberName)}</td><td>${p.subscriptionId??"—"}</td><td>${p.amount.toFixed(2)}</td><td>${p.date}</td><td>${esc(p.note)}</td></tr>`).join("")
+            ? payments.map(p => `<tr><td>${p.id}</td><td>${esc(p.memberName)}</td><td>${p.subscriptionId??"—"}</td><td>${p.amount.toFixed(2)}</td><td>${p.date}</td><td>${esc(p.note)}</td><td>${esc(p.installments)}</td></tr>`).join("")
             : `<tr><td colspan="6" style="color:#777D78;">No payments recorded yet.</td></tr>`;
 
         const lateFees = await (await fetch("/api/late-fees")).json();
         document.querySelector("#lfTable tbody").innerHTML = lateFees.length
-            ? lateFees.map(f => `<tr><td>${f.id}</td><td>${esc(f.memberName)}</td><td>${f.subscriptionId}</td>
+            ? lateFees.map(f => `<tr><td>${f.id}</td><td>${esc(f.memberName)}</td><td>${esc(f.phone)}</td><td>${f.subscriptionId}</td>
             <td>${f.dueDate}${f.installment ? ` (#${f.installment})` : " (end date, old record)"}</td>
             <td>${f.daysLate}</td><td>${f.amount.toFixed(2)}</td><td>${f.paidAmount.toFixed(2)}</td><td>${payBadge(f.status)}</td>
             <td>${!f.paid?`<button class="small" onclick="payFee(${f.id}, this)">Mark Paid (${f.outstanding.toFixed(2)})</button>`:"—"}</td></tr>`).join("")
-            : `<tr><td colspan="9" style="color:#777D78;">No late fees recorded.</td></tr>`;
+            : `<tr><td colspan="10" style="color:#777D78;">No late fees recorded.</td></tr>`;
 
         // Dashboard KPIs
         const activeOnly = subs.filter(s => !s.cancelled && !s.expired);
@@ -612,7 +624,7 @@
         dashSubs = subs;
         paySubId.innerHTML = '<option value="">Choose a subscription</option>' + subs.filter(s => !s.cancelled && s.remaining > 0)
             .map(s => `<option value="${s.id}">#${s.id} ${esc(s.memberName)}, ${esc(s.planName)}: ${s.remaining.toFixed(2)} JOD left</option>`).join("");
-        await loadProofs();
+        renderDashMembers();
         await loadNotices();
 
         const rev = await (await fetch(`/api/revenue?month=${now.getMonth()+1}&year=${now.getFullYear()}`)).json();
@@ -657,15 +669,27 @@
         if (name !== null && age !== null && email !== null && phone !== null) callApi(`/api/members/${id}`,"PUT",{name,age,email,phone},"mMsg");
     };
     const addPlan = () => callApi("/api/plans","POST",{name:pName.value,price:pPrice.value,durationMonths:pDur.value},"pMsg");
-    const enroll = () => callApi("/api/enroll","POST",{memberId:eMember.value,planId:ePlan.value,startDate:eStart.value,frequency:eFreq.value,firstDueDate:eFirstDue.value},"sMsg");
-    const renewSub = (id) => callApi(`/api/subscriptions/${id}/renew`,"POST",{months:3},"sMsg");
+    const enroll = () => callApi("/api/enroll","POST",{memberId:eMember.value,planId:ePlan.value,startDate:eStart.value,initialPayment:eInitial.value,studentType:eStudent.value,declared:eDeclared.checked},"sMsg");
+    // Renewal is a new subscription: fill the enrollment form so the normal registration rules apply
+    const renewSub = (memberId, planId, endDate, daysLeft) => {
+        const next = new Date(endDate + "T00:00:00Z");
+        next.setUTCDate(next.getUTCDate() + 1);
+        eMember.value = memberId;
+        ePlan.value = planId;
+        eStart.value = daysLeft >= 0 ? next.toISOString().slice(0, 10) : todayStr;
+        eInitial.value = "";
+        eStudent.value = "";
+        eDeclared.checked = false;
+        setMsg("sMsg", "Renewal: confirm the student type and initial payment, then press Enroll", true);
+        eMember.scrollIntoView({behavior: "smooth", block: "center"});
+    };
     const cancelSub = (id) => { if (confirm("Cancel this subscription?")) callApi(`/api/subscriptions/${id}/cancel`,"POST",{date:todayStr},"sMsg"); };
     const checkIn = () => callApi("/api/attendance","POST",{memberId:attMember.value,date:attDate.value},"aMsg");
     const recordPayment = () => callApi("/api/payments","POST",{subscriptionId:paySubId.value,amount:payAmt.value,date:payDate.value},"payMsg");
 
     async function calcDiscount() {
-        const d = await (await fetch(`/api/discount?price=${dPrice.value}&months=${dMonths.value}&studentType=${dStudent.value}&studentVerified=${dVerified.checked}`)).json();
-        setMsg("dMsg", `Applied: ${d.applied}% (${d.type}) | Long-term: ${d.longTerm}% | Student: ${d.student}% → Final: ${d.finalPrice.toFixed(2)} JOD`, true);
+        const d = await (await fetch(`/api/discount?price=${dPrice.value}&months=${dMonths.value}&studentType=${dStudent.value}&declared=${dDeclared.checked}`)).json();
+        setMsg("dMsg", `Applied: ${d.name} (-${d.amount.toFixed(2)} JOD) → Final: ${d.finalPrice.toFixed(2)} JOD | Initial payment: ${d.initialPayment.toFixed(2)} JOD`, true);
     }
     async function getRevenue() {
         const res = await fetch(`/api/revenue?month=${revMonth.value}&year=${revYear.value}`);
@@ -676,39 +700,53 @@
     showPage(window.location.hash.replace("#","") || "dashboard");
     loadAll();
 
-    async function loadProofs() {
-        const list = await (await fetch("/api/student-requests")).json();
-        const colors = {PENDING:"var(--warning)", VERIFIED:"var(--success)", REJECTED:"var(--danger)"};
-        proofs = list;
-        vRows.innerHTML = list.map(r => `<tr><td>${r.id}</td><td>${esc(r.name)}</td><td>${esc(r.email)}</td><td>${r.type}</td>
-            <td><a href="/api/student-requests/${r.id}/file" target="_blank">View Proof</a></td>
-            <td style="color:${colors[r.status]};font-weight:700">${r.status}</td><td>${esc(r.submittedAt)}</td><td>${esc(r.reason)}</td>
-            <td>${r.status === "PENDING" ? `<button class="small" onclick="review(${r.id},'approve')">✓ Approve</button>
-                <button class="small secondary" onclick="review(${r.id},'reject')">✕ Reject</button>` : "—"}</td></tr>`).join("")
-            || `<tr><td colspan="9">No requests yet.</td></tr>`;
-        renderDashMembers();
+    let promos = [];
+    async function loadPromos() {
+        promos = await (await fetch("/api/promotions")).json();
+        prRows.innerHTML = promos.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.description)}</td>
+            <td>${p.type === "FIXED" ? p.value.toFixed(2) + " JD" : p.value + "%"}</td><td>${p.startDate} → ${p.endDate}</td>
+            <td>${p.active ? "Active" : "Inactive"}</td>
+            <td><button class="small" onclick="editPromo(${p.id})">Edit</button>
+            <button class="small secondary" onclick="togglePromo(${p.id})">${p.active ? "Deactivate" : "Activate"}</button>
+            <button class="small danger" onclick="deletePromo(${p.id})">Delete</button></td></tr>`).join("")
+            || `<tr><td colspan="6">No discounts yet.</td></tr>`;
     }
-    async function showProofResult(response, msgId) {
-        const d = await response.json();
-        setMsg(msgId, d.message, d.ok);
-        await loadProofs();
+    async function postPromo(p) {
+        const r = await fetch("/api/promotions", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(p)});
+        const d = await r.json();
+        setMsg("prMsg", d.message, d.ok);
+        if (d.ok) { await loadPromos(); resetPromo(); }
     }
-    async function sendProof() {
-        const body = new FormData();
-        body.append("memberId", vMember.value);
-        body.append("studentType", vType.value);
-        if (vFile.files[0]) body.append("file", vFile.files[0]);
-        await showProofResult(await fetch("/api/student-requests", {method:"POST", body}), "vMsg");
+    const savePromo = () => postPromo({id:prId.value, name:prName.value, description:prDesc.value, type:prType.value,
+        value:prValue.value, startDate:prStart.value, endDate:prEnd.value, active:prActive.value});
+    function resetPromo() { [prId, prName, prDesc, prValue, prStart, prEnd].forEach(i => i.value = ""); prActive.value = "true"; }
+    function editPromo(id) {
+        const p = promos.find(x => x.id === id);
+        prId.value = p.id; prName.value = p.name; prDesc.value = p.description; prType.value = p.type;
+        prValue.value = p.value; prStart.value = p.startDate; prEnd.value = p.endDate; prActive.value = String(p.active);
     }
-    async function review(id, decision) {
-        const body = new FormData();
-        if (decision === "reject") {
-            const reason = prompt("Rejection reason");
-            if (reason === null) return;
-            body.append("reason", reason);
-        }
-        await showProofResult(await fetch(`/api/student-requests/${id}/${decision}`, {method:"POST", body}), "vrMsg");
+    function togglePromo(id) { const p = promos.find(x => x.id === id); postPromo({...p, active: !p.active}); }
+    async function deletePromo(id) {
+        if (!confirm("Delete this discount?")) return;
+        const d = await (await fetch(`/api/promotions/${id}`, {method:"DELETE"})).json();
+        setMsg("prMsg", d.message, d.ok);
+        resetPromo();
+        await loadPromos();
     }
+    async function loadSms() {
+        const d = await (await fetch("/api/sms")).json();
+        if (!d.configured) setMsg("smsMsg", "SMS provider not configured: no messages are being sent", false);
+        smsRows.innerHTML = d.rows.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.phone)}</td><td>${r.endDate}</td>
+            <td>${r.stage === 7 ? "7 days" : "1 day"}</td><td>${r.status}</td><td>${r.attempts}</td><td>${r.sentAt}</td><td>${esc(r.error)}</td></tr>`).join("")
+            || `<tr><td colspan="8">No messages yet.</td></tr>`;
+    }
+    async function runSms() {
+        const d = await (await fetch("/api/sms/run", {method:"POST"})).json();
+        setMsg("smsMsg", d.message, d.ok);
+        if (d.ok) await loadSms();
+    }
+    loadPromos();
+    loadSms();
 </script>
 </body>
 </html>

@@ -42,13 +42,13 @@ class ScheduleStoreTest {
     }
 
     @Test
-    @DisplayName("Each installment has its own capped fee, also after expiry, without duplicates")
+    @DisplayName("One 30 JOD cap for the whole subscription, also after expiry, without duplicates")
     void independentFees() throws SQLException {
         LocalDate later = LocalDate.of(2027, 6, 1);
         ScheduleStore.refreshLateFees(c, later);
         ScheduleStore.refreshLateFees(c, later);
-        assertEquals(2, value("SELECT COUNT(*) FROM late_fees"));
-        assertEquals(60, value("SELECT SUM(amount) FROM late_fees"));
+        assertEquals(1, value("SELECT COUNT(*) FROM late_fees"));
+        assertEquals(30, value("SELECT SUM(amount) FROM late_fees"));
     }
 
     @Test
@@ -96,6 +96,71 @@ class ScheduleStoreTest {
         Database.init(c);
         Database.init(c);
         assertEquals(3, value("SELECT paid_amount FROM late_fees"));
+    }
+
+    @Test
+    @DisplayName("Old unpaid fees above 30 JOD are reduced to the cap, oldest kept first")
+    void oldFeesAboveCap() throws SQLException {
+        oldFee("2026-10-01", 20, 0);
+        oldFee("2026-11-01", 25, 0);
+        oldFee("2026-12-01", 8, 0);
+        LocalDate later = LocalDate.of(2027, 6, 1);
+        ScheduleStore.refreshLateFees(c, later);
+        ScheduleStore.refreshLateFees(c, later);
+        assertEquals(30, value("SELECT SUM(amount) FROM late_fees"));
+        assertEquals(20, value("SELECT amount FROM late_fees WHERE end_date_snapshot='2026-10-01'"));
+        assertEquals(10, value("SELECT amount FROM late_fees WHERE end_date_snapshot='2026-11-01'"));
+        assertEquals(2, value("SELECT COUNT(*) FROM late_fees"));
+    }
+
+    @Test
+    @DisplayName("Trimming old fees never lowers money already paid")
+    void oldPaidFeesKept() throws SQLException {
+        oldFee("2026-10-01", 20, 0);
+        oldFee("2026-11-01", 25, 25);
+        oldFee("2026-12-01", 10, 4);
+        ScheduleStore.refreshLateFees(c, due);
+        assertEquals(25, value("SELECT amount FROM late_fees WHERE end_date_snapshot='2026-11-01'"));
+        assertEquals(4, value("SELECT amount FROM late_fees WHERE end_date_snapshot='2026-12-01'"));
+        assertEquals(1, value("SELECT paid FROM late_fees WHERE end_date_snapshot='2026-12-01'"));
+        assertEquals(1, value("SELECT amount - paid_amount FROM late_fees WHERE end_date_snapshot='2026-10-01'"));
+        assertEquals(30, value("SELECT SUM(amount) FROM late_fees"));
+    }
+
+    @Test
+    @DisplayName("Old fees are trimmed for a subscription without a payment schedule too")
+    void oldFeesWithoutSchedule() throws SQLException {
+        run("UPDATE subscriptions SET payment_frequency=NULL");
+        oldFee("2026-10-01", 30, 0);
+        oldFee("2026-11-01", 15, 0);
+        ScheduleStore.refreshLateFees(c, due);
+        assertEquals(30, value("SELECT SUM(amount) FROM late_fees"));
+    }
+
+    @Test
+    @DisplayName("Old paid and unpaid fees with installment fees stay within the cap")
+    void mixedFeesWithinCap() throws SQLException {
+        // An installment fee of 13 JOD is charged and paid first
+        ScheduleStore.refreshLateFees(c, due.plusDays(20));
+        ScheduleStore.payLateFee(c, (int) value("SELECT id FROM late_fees"), due.plusDays(20));
+        oldFee("2026-11-01", 5, 5);
+        oldFee("2026-12-01", 8, 0);
+
+        ScheduleStore.refreshLateFees(c, due.plusDays(90));
+        ScheduleStore.refreshLateFees(c, due.plusDays(90));
+
+        assertEquals(30, value("SELECT SUM(amount) FROM late_fees"));
+        assertEquals(17, value("SELECT SUM(amount) FROM late_fees WHERE installment_seq IS NOT NULL"));
+        assertEquals(18, value("SELECT SUM(paid_amount) FROM late_fees"));
+        assertEquals(13, value("SELECT paid_amount FROM late_fees WHERE installment_seq=1"));
+        assertEquals(5, value("SELECT paid_amount FROM late_fees WHERE end_date_snapshot='2026-11-01'"));
+        assertEquals(0, value("SELECT COUNT(*) FROM late_fees WHERE amount < paid_amount"));
+    }
+
+    private void oldFee(String date, double amount, double paid) throws SQLException {
+        run("INSERT INTO late_fees(member_id, subscription_id, end_date_snapshot, days_late, amount, paid, "
+                + "calculated_date, paid_amount) VALUES (1, 1, '" + date + "', 40, " + amount + ", "
+                + (paid >= amount ? 1 : 0) + ", '" + date + "', " + paid + ")");
     }
 
     private void run(String sql) throws SQLException {
