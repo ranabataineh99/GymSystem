@@ -1,4 +1,3 @@
-
 package service;
 
 import model.Payment;
@@ -276,5 +275,19 @@ class PaymentServiceTest {
         assertEquals(5, payment.getSubscriptionId());
         assertEquals(25.00, payment.getAmount(), 0.001);
         assertEquals(paymentDate, payment.getDate());
+    }
+
+    @org.junit.jupiter.api.Test
+    void invalidNumbersAreRejected() {
+        java.time.LocalDate day = java.time.LocalDate.of(2027, 1, 10);
+        double[][] cases = {{Double.NaN, 10}, {0, 10}, {100, Double.NaN}, {100, 0}, {100, 0.001}};
+        for (double[] c : cases) {
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                    () -> new PaymentService().recordPayment(1, c[0], c[1], day));
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new PaymentService().recordPayment(0, 100, 10, day));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new PaymentService().recordPayment(1, 100, 10, null));
     }
 }

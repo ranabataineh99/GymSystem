@@ -81,4 +81,19 @@ class NotificationServiceTest {
         assertTrue(service.expiryNotices(java.util.List.of(sub(1, 1, 3, false)), today, seen).isEmpty());
         assertEquals(1, service.expiryNotices(java.util.List.of(sub(1, 1, 4, false)), today, seen).size());
     }
+
+    @org.junit.jupiter.api.Test
+    void onlyTheLatestSubscriptionOfAMemberAlerts() {
+        java.time.LocalDate today = java.time.LocalDate.of(2027, 1, 10);
+        NotificationService service = new NotificationService();
+        var later = new NotificationService.Candidate(2, 1, "Ali", today.plusDays(5), false);
+        var earlier = new NotificationService.Candidate(1, 1, "Ali", today.plusDays(2), false);
+        var cancelled = new NotificationService.Candidate(3, 1, "Ali", today.plusDays(1), true);
+        var notices = service.expiryNotices(
+                java.util.List.of(later, earlier, cancelled), today, java.util.Set.of());
+        org.junit.jupiter.api.Assertions.assertEquals(1, notices.size());
+        org.junit.jupiter.api.Assertions.assertEquals(2, notices.get(0).subscriptionId());
+        org.junit.jupiter.api.Assertions.assertTrue(service.expiryNotices(java.util.List.of(later), today,
+                java.util.Set.of(NotificationService.key(2, later.endDate()))).isEmpty());
+    }
 }

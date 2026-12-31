@@ -1,4 +1,3 @@
-
 package service;
 
 import model.Subscription;
@@ -327,5 +326,24 @@ class CancellationServiceTest {
                     )
             );
         }
+    }
+
+    @org.junit.jupiter.api.Test
+    void futureCancellationDateIsRejected() {
+        java.time.LocalDate today = java.time.LocalDate.of(2027, 1, 10);
+        model.Subscription s = new model.Subscription(today, today.plusMonths(1), 50);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new CancellationService().cancelSubscription(s, today.plusDays(1), today));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new CancellationService().cancelSubscription(s, null, today));
+        org.junit.jupiter.api.Assertions.assertEquals(50,
+                new CancellationService().cancelSubscription(s, today, today));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new CancellationService().cancelSubscription(
+                        new model.Subscription(null, today, 50), today, today));
+        s.setCancelled(false);
+        s.setAmountPaid(Double.NaN);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new CancellationService().cancelSubscription(s, today, today));
     }
 }
