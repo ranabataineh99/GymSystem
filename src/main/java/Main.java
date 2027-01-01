@@ -365,9 +365,16 @@ public class Main {
                             startDate, newSub.getEndDate(), today);
                     double initial = schedule.get(0).amount();
                     double received = parseDoubleSafe(body.get("initialPayment"), 0);
-                    if (Math.round(received * 100) != Math.round(initial * 100)) {
+                    long receivedCents = Math.round(received * 100);
+                    long initialCents = Math.round(initial * 100);
+                    long finalCents = Math.round(finalPrice * 100);
+                    if (receivedCents < initialCents) {
                         throw new IllegalArgumentException(String.format(
-                                "Initial payment of %.2f JOD (5%% of %.2f) is required to complete enrollment", initial, finalPrice));
+                                "Minimum initial payment of %.2f JOD (5%% of %.2f) is required to complete enrollment", initial, finalPrice));
+                    }
+                    if (receivedCents > finalCents) {
+                        throw new IllegalArgumentException(String.format(
+                                "Initial payment cannot exceed subscription price (%.2f JOD)", finalPrice));
                     }
                     try (PreparedStatement ps = c.prepareStatement(
                             "INSERT INTO subscriptions(member_id, plan_id, start_date, end_date, base_price, discount_percent, discount_type, final_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
@@ -388,14 +395,16 @@ public class Main {
                         newId = rs.getInt(1);
                     }
                     db.ScheduleStore.save(c, newId, frequency, schedule);
-                    db.PaymentStore.recordInitial(c, newId, initial, today.toString());
+                    db.PaymentStore.recordInitial(c, newId, received, today.toString());
                     promotions.saveSnapshot(c, newId, applied);
                     db.StudentVerifications.saveDeclaration(c, memberId, newId, studentType, declared);
                     c.commit();
+                    String instInfo = schedule.size() > 1
+                            ? String.format("%d installment(s), first on %s", schedule.size() - 1, schedule.get(1).dueDate())
+                            : "No remaining installments";
                     ctx.json(Map.of("ok", true, "message",
-                            String.format("Enrollment successful — ends %s | Base: %.2f | Discount: %s = %.2f | Price: %.2f JOD | Paid now: %.2f | %d installment(s), first on %s",
-                                    newSub.getEndDate(), plan.getPrice(), discountType, applied.amount(), finalPrice, initial,
-                                    schedule.size() - 1, schedule.get(1).dueDate())));
+                            String.format("Enrollment successful — start %s, ends %s | Base: %.2f | Discount: %s = %.2f | Price: %.2f JOD | Paid now: %.2f | %s",
+                                    startDate, newSub.getEndDate(), plan.getPrice(), discountType, applied.amount(), finalPrice, received, instInfo)));
                 } catch (Exception e) {
                     c.rollback();
                     throw e;
